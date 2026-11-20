@@ -38,8 +38,8 @@ func TestHeaderAndFooterStates(t *testing.T) {
 	mustHave(t, "footer", screen(m), "enter keep · esc clear")
 	m.mode = inputPrompt
 	m = cursorTo(t, m, isPR(1))
-	mustHave(t, "footer", screen(m), "→ fix-api-1", "enter send · esc cancel")
-	m = cursorTo(t, m, isHeader("api"))
+	mustHave(t, "footer", screen(m), "→ fix-acme-api-1", "enter send · esc cancel")
+	m = cursorTo(t, m, isHeader("acme/api"))
 	mustHave(t, "footer", screen(m), " →  ")
 }
 
@@ -52,8 +52,8 @@ func TestListStates(t *testing.T) {
 	mustHave(t, "list", screen(m), "PRs · sort urgent · by repo · filter “api”", "1 hidden", "1 need you", "1 to review")
 
 	m.filter = ""
-	m.collapsed[m.collapseKey("api")] = true
-	m = cursorTo(t, m, isHeader("api"))
+	m.collapsed[m.collapseKey("acme/api")] = true
+	m = cursorTo(t, m, isHeader("acme/api"))
 	mustHave(t, "list", screen(m), "▸ api")
 
 	m.collapsed = map[string]bool{}
@@ -100,7 +100,7 @@ func TestDetailStates(t *testing.T) {
 	}
 
 	m, _ = fixture(t)
-	m.byName = map[string]herdr.Agent{"fix-api-1": {Name: "fix-api-1", Status: "working", Cost: 1.5}}
+	m.byName = map[string]herdr.Agent{"fix-acme-api-1": {Name: "fix-acme-api-1", Status: "working", Cost: 1.5}}
 	_, l := m.detail(w) // cursor 0: the api header
 	mustHave(t, "repo summary", lines(l), "needs work", "in review", "agents on this repo's PRs: $1.50")
 
@@ -112,23 +112,23 @@ func TestDetailStates(t *testing.T) {
 		{Login: "cy", State: "COMMENTED"}, {Login: "dee", State: "REQUESTED"}, {Login: "eve", State: "DISMISSED"}}
 	p.Threads = []github.Thread{{Author: "bob", Path: "a.go", Line: 3, Body: "why\nthis?"}, {Author: "ann", Path: "b.go", Replied: true}}
 	m.watches[p.Key()] = ""
-	m.tail, m.tailFor = []string{"running tests"}, "fix-api-1"
+	m.tail, m.tailFor = []string{"running tests"}, "fix-acme-api-1"
 	m = cursorTo(t, m, isPR(1))
 	title, l := m.detail(w)
-	if title != "api #1" {
+	if title != "acme/api #1" {
 		t.Fatalf("title %q", title)
 	}
 	mustHave(t, "PR detail", lines(l), "feat → main", "changes requested", "last push", "◉ watching",
-		"Checks ✓ 1  ✗ 1  • 1  lint", "Reviewers ann ✓ · bob ✗ · cy 💬 · dee ⏳ · eve –", "Agent fix-api-1 ● working · $1.50", "› running tests",
+		"Checks ✓ 1  ✗ 1  • 1  lint", "Reviewers ann ✓ · bob ✗ · cy 💬 · dee ⏳ · eve –", "Agent fix-acme-api-1 ● working · $1.50", "› running tests",
 		"Unresolved threads (2) · 1 replied by @me, waiting on the reviewer", "a.go:3", "“why this?”", "↩ ann")
 
 	m.byName = map[string]herdr.Agent{}
 	m.inflight[p.Key()] = true
 	_, l = m.detail(w)
-	mustHave(t, "starting", lines(l), "Agent fix-api-1 starting…")
+	mustHave(t, "starting", lines(l), "Agent fix-acme-api-1 starting…")
 	delete(m.inflight, p.Key())
 	_, l = m.detail(w)
-	mustHave(t, "mine", lines(l), "starts an orchestrator as fix-api-1")
+	mustHave(t, "mine", lines(l), "starts an orchestrator as fix-acme-api-1")
 
 	m = cursorTo(t, m, isPR(2))
 	if _, l = m.detail(w); strings.Contains(lines(l), "starts") {
@@ -138,16 +138,16 @@ func TestDetailStates(t *testing.T) {
 	m.tab = tabReview
 	m = cursorTo(t, m, isPR(5))
 	_, l = m.detail(w)
-	mustHave(t, "review", lines(l), "starts a reviewer as rev-api-5")
+	mustHave(t, "review", lines(l), "starts a reviewer as rev-acme-api-5")
 
 	m.tab = tabIssues
-	m = cursorTo(t, m, isHeader("web"))
+	m = cursorTo(t, m, isHeader("acme/web"))
 	_, l = m.detail(w)
 	mustHave(t, "issue group", lines(l), "1 issue(s) assigned to you")
 	m.issues[0].Body = "Steps:\r\n1. open it"
 	m = cursorTo(t, m, isIssue(3))
 	title, l = m.detail(w)
-	if title != "web #3" {
+	if title != "acme/web #3" {
 		t.Fatalf("title %q", title)
 	}
 	mustHave(t, "issue", lines(l), "Bug", "@ann", "bug", "2 comment(s)", "Description", "1. open it", "starts")

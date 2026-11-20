@@ -20,14 +20,14 @@ func TestEveryStatusHasALabel(t *testing.T) {
 
 func TestGhFailureWithoutAGraphQLBody(t *testing.T) {
 	testutil.NewFake(t, testutil.BinDir(t), "gh", testutil.Rule{Match: "graphql", Stderr: "gh: not logged in", Exit: 4})
-	if _, err := NewFetcher().Fetch(); err == nil || !strings.Contains(err.Error(), "not logged in") {
+	if _, err := NewFetcher("").Fetch(); err == nil || !strings.Contains(err.Error(), "not logged in") {
 		t.Fatalf("err = %v", err)
 	}
 }
 
 func TestResponseWithoutData(t *testing.T) {
 	testutil.NewFake(t, testutil.BinDir(t), "gh", testutil.Rule{Match: "graphql", Stdout: `{}`})
-	if _, err := NewFetcher().Fetch(); err == nil || err.Error() != "GitHub: response without data" {
+	if _, err := NewFetcher("").Fetch(); err == nil || err.Error() != "GitHub: response without data" {
 		t.Fatalf("err = %v", err)
 	}
 }
@@ -37,7 +37,7 @@ func TestDetailFailureKeepsTheListRate(t *testing.T) {
 		testutil.Rule{Match: "viewer { login }", Stdout: listJSON(node("A", t1), "", "")},
 		testutil.Rule{Match: "nodes(ids:", Stdout: `{"errors":[{"message":"timeout"}]}`, Exit: 1},
 	)
-	s, err := NewFetcher().Fetch()
+	s, err := NewFetcher("").Fetch()
 	if err == nil || err.Error() != "GitHub: timeout" || s.Rate.Remaining != 4000 {
 		t.Fatalf("snapshot %+v err %v", s, err)
 	}

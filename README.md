@@ -76,6 +76,9 @@ cutie reads `config.toml` from its folder (`~/Library/Application Support/cutie/
 | `agent.kind` | `omp` | herdr agent kind to start: `omp`, `claude`, `codex`, … |
 | `agent.args` | none | Extra arguments on the agent's command line, e.g. `["--model", "sonnet"]`; a leading `~/` is your home |
 | `github.interval_seconds` | `60` | Seconds between GitHub refreshes (minimum 10) |
+| `github.include_owners` | all | Only PRs and issues in repos of these users or orgs, e.g. `["my-org", "me"]` |
+| `github.exclude_owners` | none | Never these users or orgs |
+| `github.exclude_repos` | none | Never these repos, written `owner/name` |
 | `watch.interval_minutes` | `30` | Minutes between watcher checks (minimum 1) |
 | `watch.guard_percent` | `85` | Pause watchers when the Claude 5 hour window passes this percentage |
 | `prompts.dir` | cutie's folder `/prompts` | Folder of prompt overrides; `~` is your home, a relative path is taken from the config file's folder |
@@ -164,7 +167,7 @@ A PR is drawn as stacked when the same author's PR branch is its base. Shared br
 
 ### Agents
 
-For `owner/repo#N`, cutie uses the herdr workspace labelled `repo` (created in the repo's clone if missing, or at its folder with `start_in = "folder"`), a tab labelled `fix #N`, `review #N` or `issue #N`, and an agent named `fix-repo-N`, `rev-repo-N` or `iss-repo-N`. The name ties the agent to the PR or issue, so cutie can show its state and jump back to it. The Issues tab lists open issues assigned to you; they come with the same cheap poll as the PR list.
+For `owner/repo#N`, cutie uses the herdr workspace labelled `owner/repo` (created in the repo's clone if missing, or at its folder with `start_in = "folder"`), a tab labelled `fix #N`, `review #N` or `issue #N`, and an agent named `fix-owner-repo-N`, `rev-owner-repo-N` or `iss-owner-repo-N`. The name ties the agent to the PR or issue, so cutie can show its state and jump back to it. The Issues tab lists open issues assigned to you; they come with the same cheap poll as the PR list. Names longer than herdr's 32 characters keep their start and a short hash of the repo. The list groups PRs and issues by repo, and names a group `owner/name` only when two groups share a name, so a personal `docs` and a work `docs` stay apart.
 
 ### Watchers
 

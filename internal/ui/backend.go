@@ -38,7 +38,7 @@ func newBackend(cfg config.Config) backend {
 	for i, f := range cfg.Folders {
 		roots[i] = f.Path
 	}
-	return &liveBackend{roots: roots, gh: github.NewFetcher(), meter: omp.NewCostMeter()}
+	return &liveBackend{roots: roots, gh: github.NewFetcher(cfg.SearchScope()), meter: omp.NewCostMeter()}
 }
 
 type liveBackend struct {

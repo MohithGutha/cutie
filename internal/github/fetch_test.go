@@ -47,7 +47,7 @@ func TestFetchListsDedupesAndCaches(t *testing.T) {
 		testutil.Rule{Match: "viewer { login }", Stdout: listJSON(node("A", t1)+",{}", node("B", t1), node("B", t1)+","+node("C", t1))},
 		testutil.Rule{Match: "nodes(ids:", Stdout: allDetail},
 	)
-	f := NewFetcher()
+	f := NewFetcher("")
 
 	s, err := f.Fetch()
 	if err != nil {
@@ -118,7 +118,7 @@ func TestFetchRefetchesWhileCIRuns(t *testing.T) {
 		testutil.Rule{Match: "viewer { login }", Stdout: listJSON(node("A", t1), "", "")},
 		testutil.Rule{Match: "nodes(ids:", Stdout: detailJSON(detailNode("A", 1, t1, "PENDING"))},
 	)
-	f := NewFetcher()
+	f := NewFetcher("")
 	for range 3 {
 		if _, err := f.Fetch(); err != nil {
 			t.Fatal(err)
@@ -139,7 +139,7 @@ func TestFetchBatchesDetails(t *testing.T) {
 		testutil.Rule{Match: "viewer { login }", Stdout: listJSON(strings.Join(nodes, ","), "", "")},
 		testutil.Rule{Match: "nodes(ids:", Stdout: detailJSON()},
 	)
-	if _, err := NewFetcher().Fetch(); err != nil {
+	if _, err := NewFetcher("").Fetch(); err != nil {
 		t.Fatal(err)
 	}
 	calls := gh.CallsWith("nodes(ids:")
@@ -151,22 +151,41 @@ func TestFetchBatchesDetails(t *testing.T) {
 func TestFetchSurfacesGraphQLErrors(t *testing.T) {
 	bin := testutil.BinDir(t)
 	testutil.NewFake(t, bin, "gh", testutil.Rule{Match: "viewer { login }", Stdout: `{"errors":[{"message":"Bad credentials"}]}`, Exit: 1})
-	if _, err := NewFetcher().Fetch(); err == nil || err.Error() != "GitHub: Bad credentials" {
+	if _, err := NewFetcher("").Fetch(); err == nil || err.Error() != "GitHub: Bad credentials" {
 		t.Fatalf("err = %v", err)
 	}
 }
 
-// The searches cutie runs today: every repo you can see, no owner filter.
-func TestListQueryScope(t *testing.T) {
-	for _, q := range []string{
-		`"is:pr is:open author:@me archived:false"`,
-		`"is:pr is:open review-requested:@me archived:false"`,
-		`"is:pr is:open reviewed-by:@me -author:@me archived:false"`,
-		`"is:issue is:open assignee:@me archived:false"`,
-	} {
-		if !strings.Contains(listQuery, q) {
-			t.Errorf("list query lacks %s", q)
+// With no scope the searches cover every repo you can see, as upstream cutie's did.
+func TestSearchesAndScope(t *testing.T) {
+	want := []string{
+		"-f", "mine=is:pr is:open author:@me archived:false",
+		"-f", "requested=is:pr is:open review-requested:@me archived:false",
+		"-f", "reviewed=is:pr is:open reviewed-by:@me -author:@me archived:false",
+		"-f", "issues=is:issue is:open assignee:@me archived:false",
+	}
+	if got := searches(""); strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Fatalf("searches = %q", got)
+	}
+	for _, s := range searches("user:acme -repo:acme/old") {
+		if s != "-f" && !strings.HasSuffix(s, " archived:false user:acme -repo:acme/old") {
+			t.Fatalf("a scope narrows every search: %q", s)
 		}
+	}
+	for _, v := range []string{"$mine", "$requested", "$reviewed", "$issues"} {
+		if !strings.Contains(listQuery, "search(query: "+v) {
+			t.Errorf("list query does not search %s", v)
+		}
+	}
+
+	gh := testutil.NewFake(t, testutil.BinDir(t), "gh",
+		testutil.Rule{Match: "viewer { login }", Stdout: listJSON("", "", "")})
+	if _, err := NewFetcher("user:acme").Fetch(); err != nil {
+		t.Fatal(err)
+	}
+	call := strings.Join(gh.Calls()[0], "|")
+	if !strings.Contains(call, "|-f|mine=is:pr is:open author:@me archived:false user:acme|") {
+		t.Fatalf("gh was not given the scoped searches: %q", call)
 	}
 }
 

@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -21,6 +22,9 @@ type Config struct {
 	Folders    []Folder      // where clones live, searched in order; never empty after Load
 	AgentArgs  []string      // extra arguments for every agent, unless its folder sets its own
 	Interval   time.Duration // GitHub refresh interval
+	Owners     []string      // only PRs and issues of these users or orgs; empty: all
+	NotOwners  []string      // never these users or orgs
+	NotRepos   []string      // never these repos, as owner/name
 	Guard      float64       // pause watchers when the 5 hour Claude window passes this fraction
 	WatchGap   time.Duration // minimum time between watcher runs
 	AgentKind  string        // herdr agent kind started for PRs: omp, claude, codex, …
@@ -67,7 +71,10 @@ type agentSettings struct {
 type fileSettings struct {
 	Agent  agentSettings `toml:"agent"`
 	GitHub struct {
-		IntervalSeconds *int `toml:"interval_seconds"`
+		IntervalSeconds *int     `toml:"interval_seconds"`
+		IncludeOwners   []string `toml:"include_owners"`
+		ExcludeOwners   []string `toml:"exclude_owners"`
+		ExcludeRepos    []string `toml:"exclude_repos"`
 	} `toml:"github"`
 	Watch struct {
 		IntervalMinutes *int `toml:"interval_minutes"`
@@ -81,6 +88,27 @@ type fileSettings struct {
 		StartIn *string       `toml:"start_in"`
 		Agent   agentSettings `toml:"agent"`
 	} `toml:"folders"`
+}
+
+var (
+	ownerName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]{0,38}$`)
+	repoName  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$`)
+)
+
+// SearchScope is the GitHub search qualifiers for the owner and repo filters, e.g.
+// "user:acme user:me -repo:acme/old". GitHub ORs several user: qualifiers.
+func (c Config) SearchScope() string {
+	var q []string
+	for _, o := range c.Owners {
+		q = append(q, "user:"+o)
+	}
+	for _, o := range c.NotOwners {
+		q = append(q, "-user:"+o)
+	}
+	for _, r := range c.NotRepos {
+		q = append(q, "-repo:"+r)
+	}
+	return strings.Join(q, " ")
 }
 
 // Path is the config file Load reads: $CUTIE_CONFIG when set (explicit: it must exist),
@@ -162,6 +190,24 @@ func (c *Config) loadFile() error {
 			return bad("github.interval_seconds", "a number of seconds ≥ 10", *v)
 		}
 		c.Interval = time.Duration(*v) * time.Second
+	}
+	for _, list := range []struct {
+		key    string
+		values []string
+		valid  *regexp.Regexp
+		want   string
+		dst    *[]string
+	}{
+		{"github.include_owners", f.GitHub.IncludeOwners, ownerName, "GitHub user or org names", &c.Owners},
+		{"github.exclude_owners", f.GitHub.ExcludeOwners, ownerName, "GitHub user or org names", &c.NotOwners},
+		{"github.exclude_repos", f.GitHub.ExcludeRepos, repoName, "repos written owner/name", &c.NotRepos},
+	} {
+		for _, v := range list.values {
+			if !list.valid.MatchString(v) {
+				return bad(list.key+" entries", list.want, fmt.Sprintf("%q", v))
+			}
+		}
+		*list.dst = list.values
 	}
 	if v := f.Watch.IntervalMinutes; v != nil {
 		if *v < 1 {

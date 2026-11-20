@@ -145,7 +145,7 @@ func TestWatcherStartsAnAgentWhenNoneIsLive(t *testing.T) {
 		t.Fatalf("starts = %+v", fb.starts)
 	}
 	s := fb.starts[0]
-	if s.ws != "api" || s.tab != "fix #7" || s.dir != dir || s.agent != "fix-api-7" || s.kind != "claude" || !strings.Contains(s.prompt, p.URL) {
+	if s.ws != "acme/api" || s.tab != "fix #7" || s.dir != dir || s.agent != "fix-acme-api-7" || s.kind != "claude" || !strings.Contains(s.prompt, p.URL) {
 		t.Fatalf("start = %+v", s)
 	}
 	if len(fb.notified) != 1 || fb.notified[0] != "cutie: new feedback" {
@@ -170,14 +170,14 @@ func TestWatcherWakesAnIdleAgentAndWaitsForABusyOne(t *testing.T) {
 		m.watches[p.Key()] = ""
 	}
 	m.byName = map[string]herdr.Agent{
-		"fix-api-1": {Name: "fix-api-1", Status: "idle"},
-		"fix-api-2": {Name: "fix-api-2", Status: "working"},
-		"fix-api-3": {Name: "fix-api-3", Status: "blocked"},
+		"fix-acme-api-1": {Name: "fix-acme-api-1", Status: "idle"},
+		"fix-acme-api-2": {Name: "fix-acme-api-2", Status: "working"},
+		"fix-acme-api-3": {Name: "fix-acme-api-3", Status: "blocked"},
 	}
 
 	runCmds(t, &m)
 
-	if len(fb.starts) != 0 || len(fb.prompts) != 1 || fb.prompts[0] != "fix-api-1" {
+	if len(fb.starts) != 0 || len(fb.prompts) != 1 || fb.prompts[0] != "fix-acme-api-1" {
 		t.Fatalf("starts %+v prompts %q", fb.starts, fb.prompts)
 	}
 	if m.watches[busy.Key()] != "" || m.watches[blocked.Key()] != "" {
@@ -234,7 +234,7 @@ func prItems(its []item) []string {
 	var out []string
 	for _, it := range its {
 		if it.header {
-			out = append(out, "["+it.repo+"]")
+			out = append(out, "["+it.label+"]")
 			continue
 		}
 		out = append(out, strings.Repeat("  ", it.depth)+fmt.Sprintf("#%d", it.pr.Number))

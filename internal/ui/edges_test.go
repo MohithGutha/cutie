@@ -62,11 +62,11 @@ func TestIssuesFilterSortAndFold(t *testing.T) {
 		t.Fatalf("filter: %s", got)
 	}
 	m.filter = ""
-	m.collapsed[m.collapseKey("web")] = true
+	m.collapsed[m.collapseKey("acme/web")] = true
 	if got := strings.Join(prItemsOrIssues(m.items()), " "); got != "[api] #3 [web]" {
 		t.Fatalf("folded issues: %s", got)
 	}
-	m = cursorTo(t, m, isHeader("api"))
+	m = cursorTo(t, m, isHeader("acme/api"))
 	if !strings.Contains(screen(m), "#3 other") {
 		t.Fatal("an unselected issue row is drawn")
 	}
@@ -77,7 +77,7 @@ func prItemsOrIssues(its []item) []string {
 	for _, it := range its {
 		switch {
 		case it.header:
-			out = append(out, "["+it.repo+"]")
+			out = append(out, "["+it.label+"]")
 		case it.issue != nil:
 			out = append(out, fmt.Sprintf("#%d", it.issue.Number))
 		default:
@@ -109,8 +109,8 @@ func TestWatcherReportsABrokenFollowUpPrompt(t *testing.T) {
 	m.prompts = ps
 	p := m.mine[0]
 	m.watches[p.Key()] = ""
-	m.byName = map[string]herdr.Agent{"fix-api-1": {Name: "fix-api-1", Status: "idle"}}
-	m.agents, m.watchedAt = []herdr.Agent{{Name: "fix-api-1", Status: "idle"}}, time.Time{}
+	m.byName = map[string]herdr.Agent{"fix-acme-api-1": {Name: "fix-acme-api-1", Status: "idle"}}
+	m.agents, m.watchedAt = []herdr.Agent{{Name: "fix-acme-api-1", Status: "idle"}}, time.Time{}
 
 	m = feed(t, m, prsMsg{snap: github.Snapshot{Mine: m.mine, Review: m.review}})
 	if len(fb.prompts) != 0 || !m.statusErr || !strings.Contains(m.status, "Nope") {
@@ -173,9 +173,9 @@ func TestFolderRulesPickWhereAndHowAgentsStart(t *testing.T) {
 	cmd()
 
 	want := []startCall{
-		{ws: "api", tab: "fix #1", dir: work, agent: "fix-api-1", kind: "claude", prompt: "work in " + filepath.Join(work, "api"), args: []string{"--settings", "lean.json"}},
-		{ws: "web", tab: "fix #2", dir: filepath.Join(side, "web"), agent: "fix-web-2", kind: "omp", prompt: "work in " + filepath.Join(side, "web"), args: []string{"--global"}},
-		{ws: "web", tab: "issue #3", dir: filepath.Join(side, "web"), agent: "iss-web-3", kind: "omp", prompt: "issue in " + filepath.Join(side, "web"), args: []string{"--global"}},
+		{ws: "acme/api", tab: "fix #1", dir: work, agent: "fix-acme-api-1", kind: "claude", prompt: "work in " + filepath.Join(work, "api"), args: []string{"--settings", "lean.json"}},
+		{ws: "acme/web", tab: "fix #2", dir: filepath.Join(side, "web"), agent: "fix-acme-web-2", kind: "omp", prompt: "work in " + filepath.Join(side, "web"), args: []string{"--global"}},
+		{ws: "acme/web", tab: "issue #3", dir: filepath.Join(side, "web"), agent: "iss-acme-web-3", kind: "omp", prompt: "issue in " + filepath.Join(side, "web"), args: []string{"--global"}},
 	}
 	if len(fb.starts) != 3 {
 		t.Fatalf("starts = %+v", fb.starts)
@@ -186,8 +186,8 @@ func TestFolderRulesPickWhereAndHowAgentsStart(t *testing.T) {
 		}
 	}
 
-	m.byName = map[string]herdr.Agent{"fix-api-1": {Name: "fix-api-1", Status: "idle"}}
-	msg := m.followUpCmd(api, "fix-api-1", "x")()
+	m.byName = map[string]herdr.Agent{"fix-acme-api-1": {Name: "fix-acme-api-1", Status: "idle"}}
+	msg := m.followUpCmd(api, "fix-acme-api-1", "x")()
 	if d, ok := msg.(dispatchMsg); !ok || d.err != nil || len(fb.texts) != 1 || fb.texts[0] != "again in "+filepath.Join(work, "api") {
 		t.Fatalf("follow-up: %+v", msg)
 	}
@@ -199,4 +199,42 @@ func TestAMissingCloneStopsTheStart(t *testing.T) {
 	if msg.err == nil || !strings.Contains(msg.err.Error(), "no clone of acme/api") || len(fb.starts) != 0 {
 		t.Fatalf("msg %+v starts %+v", msg, fb.starts)
 	}
+}
+
+func TestSameNamedReposOfDifferentOwnersStaySeparate(t *testing.T) {
+	m, _ := fixture(t)
+	pr := func(repo string, n int) github.PR {
+		return github.PR{Repo: repo, RepoName: repo[strings.Index(repo, "/")+1:], Number: n, Author: "me", Mine: true,
+			Status: github.StatusInReview, Branch: fmt.Sprint("b", n), Base: "main"}
+	}
+	m.mine = []github.PR{pr("work-org/docs", 1), pr("me/docs", 2), pr("acme/api", 3)}
+	if got := strings.Join(prItems(m.items()), " "); got != "[api] #3 [me/docs] #2 [work-org/docs] #1" {
+		t.Fatalf("groups: %s", got)
+	}
+	m = cursorTo(t, m, isHeader("me/docs"))
+	if title, _ := m.detail(80); title != "me/docs" {
+		t.Fatalf("a group's detail is titled by owner/name: %q", title)
+	}
+	m.collapsed[m.collapseKey("work-org/docs")] = true
+	if got := strings.Join(prItems(m.items()), " "); got != "[api] #3 [me/docs] #2 [work-org/docs]" {
+		t.Fatalf("folding one docs leaves the other open: %s", got)
+	}
+
+	m.grouped = false
+	out := screen(m)
+	mustHave(t, "ungrouped", out, "me/docs #2", "work-org/docs #1", "api #3")
+
+	m.filter = "work-org"
+	if got := strings.Join(prItems(m.items()), " "); got != "#1" {
+		t.Fatalf("the filter matches the owner: %s", got)
+	}
+
+	m.filter, m.grouped = "", true
+	m.tab = tabIssues
+	m.issues = []github.Issue{{Repo: "work-org/docs", RepoName: "docs", Number: 7}, {Repo: "me/docs", RepoName: "docs", Number: 8}}
+	if got := strings.Join(prItemsOrIssues(m.items()), " "); got != "[me/docs] #8 [work-org/docs] #7" {
+		t.Fatalf("issue groups: %s", got)
+	}
+	m.grouped = false
+	mustHave(t, "ungrouped issues", screen(m), "me/docs #8", "work-org/docs #7")
 }

@@ -3,7 +3,9 @@
 package agents
 
 import (
+	"crypto/sha1"
 	"embed"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -19,26 +21,35 @@ import (
 
 var nameInvalid = regexp.MustCompile(`[^a-z0-9-]+`)
 
-// Name is the herdr agent name that ties a pane to a PR, e.g. "fix-my-service-42".
+// Name is the herdr agent name that ties a pane to a PR, e.g. "fix-acme-my-service-42".
+// It holds the owner, so same-named repos of different owners never share an agent.
 func Name(p github.PR) string {
 	if p.Mine {
-		return name("fix", p.RepoName, p.Number)
+		return name("fix", p.Repo, p.Number)
 	}
-	return name("rev", p.RepoName, p.Number)
+	return name("rev", p.Repo, p.Number)
 }
 
-// IssueName is the herdr agent name for an issue, e.g. "iss-my-service-7".
-func IssueName(i github.Issue) string { return name("iss", i.RepoName, i.Number) }
+// IssueName is the herdr agent name for an issue, e.g. "iss-acme-my-service-7".
+func IssueName(i github.Issue) string { return name("iss", i.Repo, i.Number) }
 
-// name joins prefix, repo and number. herdr names must match [a-z][a-z0-9_-]{0,31},
-// so the repo part is trimmed to fit.
-func name(prefix, repoName string, number int) string {
+// maxName is herdr's limit: names must match [a-z][a-z0-9_-]{0,31}.
+const maxName = 32
+
+// name joins prefix, the repo ("owner/name" written owner-name) and number. A name too
+// long for herdr keeps the start of the repo plus a short hash of all of it, so two
+// long repos that begin alike still get different names.
+func name(prefix, repo string, number int) string {
 	num := fmt.Sprintf("%d", number)
-	repo := strings.Trim(nameInvalid.ReplaceAllString(strings.ToLower(repoName), "-"), "-")
-	if room := 32 - len(prefix) - len(num) - 2; len(repo) > room {
-		repo = strings.TrimRight(repo[:room], "-")
+	slug := strings.Trim(nameInvalid.ReplaceAllString(strings.ToLower(repo), "-"), "-")
+	if full := prefix + "-" + slug + "-" + num; len(full) <= maxName {
+		return full
 	}
-	return prefix + "-" + repo + "-" + num
+	sum := sha1.Sum([]byte(strings.ToLower(repo)))
+	hash := hex.EncodeToString(sum[:2])
+	room := maxName - len(prefix) - len(hash) - len(num) - 3
+	slug = strings.TrimRight(slug[:room], "-")
+	return prefix + "-" + slug + "-" + hash + "-" + num
 }
 
 // TabLabel is the herdr tab label used for a PR inside its repo workspace.

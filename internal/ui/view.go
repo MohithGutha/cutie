@@ -373,14 +373,14 @@ func (m model) renderItem(it item, selected bool, w int) string {
 		if m.collapsed[m.collapseKey(it.repo)] {
 			arrow = "▸"
 		}
-		line := accent.Render(arrow+" "+it.repo) + dim.Render(fmt.Sprintf("  %d", it.count))
+		line := accent.Render(arrow+" "+it.label) + dim.Render(fmt.Sprintf("  %d", it.count))
 		if selected {
 			return sel.Render(utils.Fit(ansi.Strip(line), w))
 		}
 		return line
 	}
 	if it.issue != nil {
-		return m.renderIssue(*it.issue, selected, w)
+		return m.renderIssue(*it.issue, it.label, selected, w)
 	}
 	p := *it.pr
 	watch := " "
@@ -394,7 +394,7 @@ func (m model) renderItem(it item, selected bool, w int) string {
 	badge := utils.Fit(fg(statusColor[p.Status], p.Status.Label()), 11)
 	ref := fmt.Sprintf("#%d", p.Number)
 	if !m.grouped {
-		ref = p.RepoName + " " + ref
+		ref = it.label + " " + ref
 	}
 	indent := ""
 	if it.depth > 0 {
@@ -438,10 +438,10 @@ func (m model) agentCell(wk work) []string {
 	return nil
 }
 
-func (m model) renderIssue(i github.Issue, selected bool, w int) string {
+func (m model) renderIssue(i github.Issue, label string, selected bool, w int) string {
 	ref := fmt.Sprintf("#%d", i.Number)
 	if !m.grouped {
-		ref = i.RepoName + " " + ref
+		ref = label + " " + ref
 	}
 	right := m.agentCell(issueWork(i))
 	if len(i.Labels) > 0 {
@@ -578,7 +578,7 @@ func (m model) detail(w int) (string, []string) {
 			add(dim.Render("  “" + ansi.Truncate(body, max(w-6, 10), "…") + "”"))
 		}
 	}
-	return fmt.Sprintf("%s #%d", p.RepoName, p.Number), l
+	return fmt.Sprintf("%s #%d", p.Repo, p.Number), l
 }
 
 // agentLines is the detail pane's agent section: the live agent with its latest output,
@@ -626,14 +626,14 @@ func (m model) issueDetail(i github.Issue, w int) (string, []string) {
 			l = append(l, dim.Render(line))
 		}
 	}
-	return fmt.Sprintf("%s #%d", i.RepoName, i.Number), l
+	return fmt.Sprintf("%s #%d", i.Repo, i.Number), l
 }
 
 func (m model) repoSummary(repo string) []string {
 	counts := map[github.Status]int{}
 	var cost float64
 	for _, p := range m.visiblePRs() {
-		if p.RepoName != repo {
+		if p.Repo != repo {
 			continue
 		}
 		counts[p.Status]++

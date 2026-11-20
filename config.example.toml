@@ -15,6 +15,12 @@ args = ["--model", "sonnet"]
 [github]
 # Seconds between GitHub refreshes, at least 10. (CUTIE_INTERVAL)
 interval_seconds = 60
+# Leave these out to see everything you can see on GitHub.
+# Only PRs and issues in repos of these users or orgs:
+include_owners = ["my-org", "my-user"]
+# Never these users or orgs, or these repos (owner/name):
+exclude_owners = ["some-bot-org"]
+exclude_repos = ["my-org/old-archive"]
 
 [watch]
 # Minutes between watcher checks, at least 1. (CUTIE_WATCH_MINUTES)

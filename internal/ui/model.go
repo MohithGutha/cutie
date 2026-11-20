@@ -269,7 +269,8 @@ const (
 // item is one list row: a repo header, a PR or an issue.
 type item struct {
 	header bool
-	repo   string
+	repo   string // the group's key: owner/name
+	label  string // how the group is named on screen (see repoLabels)
 	count  int
 	pr     *github.PR
 	issue  *github.Issue
@@ -315,7 +316,7 @@ func (m model) visiblePRs() []github.PR {
 		if m.hideBots && p.IsBot || m.hideDrafts && p.IsDraft {
 			continue
 		}
-		if f != "" && !strings.Contains(strings.ToLower(fmt.Sprintf("%s #%d %s @%s %s", p.RepoName, p.Number, p.Title, p.Author, p.Status.Label())), f) {
+		if f != "" && !strings.Contains(strings.ToLower(fmt.Sprintf("%s #%d %s @%s %s", p.Repo, p.Number, p.Title, p.Author, p.Status.Label())), f) {
 			continue
 		}
 		out = append(out, p)
@@ -371,27 +372,28 @@ func (m model) items() []item {
 		return m.issueItems()
 	}
 	prs := m.visiblePRs()
-	if !m.grouped {
-		out := make([]item, len(prs))
-		for i := range prs {
-			out[i] = item{pr: &prs[i]}
-		}
-		return out
-	}
 	byRepo := map[string][]*github.PR{}
 	var repos []string
 	for i := range prs {
-		r := prs[i].RepoName
+		r := prs[i].Repo
 		if _, ok := byRepo[r]; !ok {
 			repos = append(repos, r)
 		}
 		byRepo[r] = append(byRepo[r], &prs[i])
 	}
-	sort.Strings(repos)
+	labels := repoLabels(repos)
+	if !m.grouped {
+		out := make([]item, len(prs))
+		for i := range prs {
+			out[i] = item{repo: prs[i].Repo, label: labels[prs[i].Repo], pr: &prs[i]}
+		}
+		return out
+	}
+	sortRepos(repos, labels)
 	var out []item
 	for _, r := range repos {
 		group := byRepo[r]
-		out = append(out, item{header: true, repo: r, count: len(group)})
+		out = append(out, item{header: true, repo: r, label: labels[r], count: len(group)})
 		if m.collapsed[m.collapseKey(r)] {
 			continue
 		}
@@ -417,7 +419,7 @@ func (m model) items() []item {
 				return
 			}
 			seen[p] = true
-			out = append(out, item{repo: r, pr: p, depth: depth})
+			out = append(out, item{repo: r, label: labels[r], pr: p, depth: depth})
 			for _, c := range children[p.Branch] {
 				walk(c, depth+1)
 			}
@@ -435,7 +437,7 @@ func (m model) visibleIssues() []github.Issue {
 	f := strings.ToLower(m.filter)
 	var out []github.Issue
 	for _, i := range m.issues {
-		if f != "" && !strings.Contains(strings.ToLower(fmt.Sprintf("%s #%d %s @%s %s", i.RepoName, i.Number, i.Title, i.Author, strings.Join(i.Labels, " "))), f) {
+		if f != "" && !strings.Contains(strings.ToLower(fmt.Sprintf("%s #%d %s @%s %s", i.Repo, i.Number, i.Title, i.Author, strings.Join(i.Labels, " "))), f) {
 			continue
 		}
 		out = append(out, i)
@@ -452,34 +454,60 @@ func (m model) visibleIssues() []github.Issue {
 // issueItems lists issues, under repo headers when grouped.
 func (m model) issueItems() []item {
 	is := m.visibleIssues()
-	if !m.grouped {
-		out := make([]item, len(is))
-		for k := range is {
-			out[k] = item{issue: &is[k]}
-		}
-		return out
-	}
 	byRepo := map[string][]*github.Issue{}
 	var repos []string
 	for k := range is {
-		r := is[k].RepoName
+		r := is[k].Repo
 		if _, ok := byRepo[r]; !ok {
 			repos = append(repos, r)
 		}
 		byRepo[r] = append(byRepo[r], &is[k])
 	}
-	sort.Strings(repos)
+	labels := repoLabels(repos)
+	if !m.grouped {
+		out := make([]item, len(is))
+		for k := range is {
+			out[k] = item{repo: is[k].Repo, label: labels[is[k].Repo], issue: &is[k]}
+		}
+		return out
+	}
+	sortRepos(repos, labels)
 	var out []item
 	for _, r := range repos {
-		out = append(out, item{header: true, repo: r, count: len(byRepo[r])})
+		out = append(out, item{header: true, repo: r, label: labels[r], count: len(byRepo[r])})
 		if m.collapsed[m.collapseKey(r)] {
 			continue
 		}
 		for _, i := range byRepo[r] {
-			out = append(out, item{repo: r, issue: i})
+			out = append(out, item{repo: r, label: labels[r], issue: i})
 		}
 	}
 	return out
+}
+
+// repoLabels names each repo (owner/name) by its short name, or by owner/name when
+// another of repos has the same short name, so a personal "docs" and a work "docs"
+// read differently.
+func repoLabels(repos []string) map[string]string {
+	short := func(r string) string { return r[strings.LastIndex(r, "/")+1:] }
+	count := map[string]int{}
+	for _, r := range repos {
+		count[short(r)]++
+	}
+	labels := make(map[string]string, len(repos))
+	for _, r := range repos {
+		labels[r] = short(r)
+		if count[short(r)] > 1 {
+			labels[r] = r
+		}
+	}
+	return labels
+}
+
+// sortRepos orders repo groups by label. Labels from repoLabels never tie: a short
+// name is used only when no other repo has it, and owner/name always holds a slash.
+func sortRepos(repos []string, labels map[string]string) {
+	sort.Slice(repos, func(i, j int) bool { return labels[repos[i]] < labels[repos[j]] })
 }
 
 func (m model) selectedItem() *item {
@@ -540,7 +568,7 @@ func (m model) startWorkCmd(w work, dir string, folder config.Folder, prompt str
 	be := m.be
 	return func() tea.Msg {
 		if err == nil {
-			err = be.Start(w.repoName, w.tab, at, w.agent, kind, prompt, args)
+			err = be.Start(w.repo, w.tab, at, w.agent, kind, prompt, args)
 		}
 		return dispatchMsg{key: w.key, note: note, err: err}
 	}

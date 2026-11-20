@@ -157,13 +157,13 @@ fragment F on PullRequest {
 // listQuery is the cheap poll (a few rate-limit points): which PRs are open and when
 // each last changed, plus your assigned issues in full. PR details are fetched only
 // for PRs that changed.
-const listQuery = `query {
+const listQuery = `query($mine: String!, $requested: String!, $reviewed: String!, $issues: String!) {
   viewer { login }
   rateLimit { remaining limit resetAt }
-  mine: search(query: "is:pr is:open author:@me archived:false", type: ISSUE, first: 50) { nodes { ...L } }
-  requested: search(query: "is:pr is:open review-requested:@me archived:false", type: ISSUE, first: 50) { nodes { ...L } }
-  reviewed: search(query: "is:pr is:open reviewed-by:@me -author:@me archived:false", type: ISSUE, first: 50) { nodes { ...L } }
-  issues: search(query: "is:issue is:open assignee:@me archived:false", type: ISSUE, first: 100) { nodes { ...I } }
+  mine: search(query: $mine, type: ISSUE, first: 50) { nodes { ...L } }
+  requested: search(query: $requested, type: ISSUE, first: 50) { nodes { ...L } }
+  reviewed: search(query: $reviewed, type: ISSUE, first: 50) { nodes { ...L } }
+  issues: search(query: $issues, type: ISSUE, first: 100) { nodes { ...I } }
 }
 fragment L on PullRequest { id updatedAt }` + issueFields
 
@@ -321,13 +321,28 @@ func FetchRateLimit() (RateLimit, error) {
 	return RateLimit{Remaining: g.Remaining, Limit: g.Limit, ResetAt: time.Unix(g.Reset, 0)}, nil
 }
 
+// searches are the list query's variables: your open PRs, the PRs waiting for your
+// review, the PRs you reviewed and your assigned issues, each narrowed by scope (extra
+// search qualifiers such as "user:acme -repo:acme/old"; "" for everything you can see).
+func searches(scope string) []string {
+	q := func(s string) string { return strings.TrimSpace(s + " " + scope) }
+	return []string{
+		"-f", "mine=" + q("is:pr is:open author:@me archived:false"),
+		"-f", "requested=" + q("is:pr is:open review-requested:@me archived:false"),
+		"-f", "reviewed=" + q("is:pr is:open reviewed-by:@me -author:@me archived:false"),
+		"-f", "issues=" + q("is:issue is:open assignee:@me archived:false"),
+	}
+}
+
 // Fetcher keeps full PR data between polls and re-fetches only PRs that changed.
 // It is used by one poll at a time.
 type Fetcher struct {
+	scope string
 	cache map[string]rawPR // node ID → last full data
 }
 
-func NewFetcher() *Fetcher { return &Fetcher{cache: map[string]rawPR{}} }
+// NewFetcher returns a fetcher whose searches are narrowed by scope (see searches).
+func NewFetcher(scope string) *Fetcher { return &Fetcher{scope: scope, cache: map[string]rawPR{}} }
 
 type listNode struct {
 	ID        string    `json:"id"`
@@ -357,7 +372,7 @@ func (f *Fetcher) Fetch() (Snapshot, error) {
 		Reviewed  struct{ Nodes []listNode } `json:"reviewed"`
 		Issues    struct{ Nodes []rawIssue } `json:"issues"`
 	}
-	if err := graphql(&list, listQuery); err != nil {
+	if err := graphql(&list, listQuery, searches(f.scope)...); err != nil {
 		return Snapshot{}, err
 	}
 	s := Snapshot{Login: list.Viewer.Login, Rate: list.RateLimit}

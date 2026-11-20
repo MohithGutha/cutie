@@ -53,7 +53,7 @@ func TestLiveBackendDelegatesToTheCLIs(t *testing.T) {
 	if s, err := be.Stats(); err != nil || s.Cost != 1 {
 		t.Fatalf("stats %+v %v", s, err)
 	}
-	if err := be.Start("api", "fix #1", "/src/api", "fix-api-1", "claude", "go", []string{"--model", "x y"}); err != nil {
+	if err := be.Start("api", "fix #1", "/src/api", "fix-acme-api-1", "claude", "go", []string{"--model", "x y"}); err != nil {
 		t.Fatal(err)
 	}
 	if c := herdr.CallsWith("agent start"); len(c) != 1 || !strings.HasSuffix(strings.Join(c[0], "|"), "--pane|p9|--timeout|60000|--|--model|x y") {
@@ -107,7 +107,7 @@ func TestDemoBackendPretends(t *testing.T) {
 	if s.Login != "you" || len(s.Mine) == 0 || len(as) == 0 || len(l) == 0 || st.Cost == 0 {
 		t.Fatalf("demo data missing: %+v %d %d %+v", s, len(as), len(l), st)
 	}
-	for _, name := range []string{"fix-api-412", "rev-api-409", "iss-api-430"} {
+	for _, name := range []string{"fix-acme-api-412", "rev-acme-api-409", "iss-acme-api-430"} {
 		if tail, _ := be.Tail(name, 5); len(tail) == 0 {
 			t.Errorf("no demo output for %s", name)
 		}
@@ -116,5 +116,17 @@ func TestDemoBackendPretends(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+func TestLiveBackendSearchesWithTheConfiguredScope(t *testing.T) {
+	gh := testutil.NewFake(t, testutil.BinDir(t), "gh",
+		testutil.Rule{Match: "viewer { login }", Stdout: `{"data":{"viewer":{"login":"me"},"rateLimit":{},"mine":{"nodes":[]},"requested":{"nodes":[]},"reviewed":{"nodes":[]},"issues":{"nodes":[]}}}`})
+	be := newBackend(config.Config{Owners: []string{"acme"}, NotRepos: []string{"acme/old"}})
+	if _, err := be.Snapshot(); err != nil {
+		t.Fatal(err)
+	}
+	if call := strings.Join(gh.Calls()[0], "|"); !strings.Contains(call, "issues=is:issue is:open assignee:@me archived:false user:acme -repo:acme/old") {
+		t.Fatalf("gh call: %q", call)
 	}
 }
