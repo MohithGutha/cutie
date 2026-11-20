@@ -1,0 +1,120 @@
+package ui
+
+import (
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/rohansharmasitoula/cutie/internal/config"
+	"github.com/rohansharmasitoula/cutie/internal/testutil"
+)
+
+const ok = `{"result":{}}`
+
+func TestLiveBackendDelegatesToTheCLIs(t *testing.T) {
+	home := testutil.Isolate(t)
+	bin := testutil.BinDir(t)
+	session := filepath.Join(t.TempDir(), "s.jsonl")
+	if err := os.WriteFile(session, []byte(`{"type":"model_usage","usage":{"cost":{"total":2.5}}}`+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	herdr := testutil.NewFake(t, bin, "herdr",
+		testutil.Rule{Match: "agent list", Stdout: `{"result":{"agents":[
+			{"name":"a","agent":"omp","pane_id":"p1","agent_session":{"kind":"path","value":"` + session + `"}},
+			{"name":"b","agent":"omp","pane_id":"p2","agent_session":{"kind":"path","value":"/nope.jsonl"}},
+			{"name":"c","agent":"claude","pane_id":"p3","agent_session":{"kind":"path","value":"` + session + `"}}]}}`},
+		testutil.Rule{Match: "agent read", Stdout: "out\n"},
+		testutil.Rule{Match: "workspace list", Stdout: `{"result":{"workspaces":[]}}`},
+		testutil.Rule{Match: "workspace create", Stdout: `{"result":{"workspace":{"workspace_id":"w"},"tab":{"tab_id":"t"},"root_pane":{"pane_id":"p9"}}}`},
+		testutil.Rule{Stdout: ok},
+	)
+	testutil.NewFake(t, bin, "gh", testutil.Rule{Match: "viewer { login }", Stdout: `{"data":{"viewer":{"login":"me"},"rateLimit":{},"mine":{"nodes":[]},"requested":{"nodes":[]},"reviewed":{"nodes":[]},"issues":{"nodes":[]}}}`})
+	testutil.NewFake(t, bin, "omp",
+		testutil.Rule{Match: "usage", Stdout: `{"reports":[]}`},
+		testutil.Rule{Match: "stats", Stdout: `{"overall":{"totalCost":1}}`},
+	)
+	be := newBackend(config.Config{Root: filepath.Join(home, "src")})
+
+	if s, err := be.Snapshot(); err != nil || s.Login != "me" {
+		t.Fatalf("snapshot %+v %v", s, err)
+	}
+	as, err := be.Agents()
+	if err != nil || as[0].Cost != 2.5 || as[1].Cost != -1 || as[2].Cost != -1 {
+		t.Fatalf("costs: omp session read, unreadable session unknown, non-omp unknown: %+v %v", as, err)
+	}
+	if lines, err := be.Tail("a", 5); err != nil || !reflect.DeepEqual(lines, []string{"out"}) {
+		t.Fatalf("tail %q %v", lines, err)
+	}
+	if l, err := be.Limits(); err != nil || len(l) != 0 {
+		t.Fatalf("limits %v %v", l, err)
+	}
+	if s, err := be.Stats(); err != nil || s.Cost != 1 {
+		t.Fatalf("stats %+v %v", s, err)
+	}
+	if err := be.Start("api", "fix #1", "/src/api", "fix-api-1", "claude", "go"); err != nil {
+		t.Fatal(err)
+	}
+	if c := herdr.CallsWith("agent start"); len(c) != 1 || !strings.Contains(strings.Join(c[0], " "), "--pane p9") {
+		t.Fatalf("start = %q", c)
+	}
+	for _, err := range []error{be.Prompt("a", "hi"), be.Focus("a"), be.Close("p1"), be.Notify("t", "b")} {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, want := range []string{"agent prompt a hi", "agent focus a", "pane close p1", "notification show t --body b"} {
+		if len(herdr.CallsWith(want)) != 1 {
+			t.Errorf("no call %q", want)
+		}
+	}
+}
+
+func TestLiveStartFailsWhenNoPane(t *testing.T) {
+	testutil.NewFake(t, testutil.BinDir(t), "herdr", testutil.Rule{Exit: 1})
+	if err := newBackend(config.Config{}).Start("api", "t", "/d", "a", "claude", "p"); err == nil {
+		t.Fatal("expected an error")
+	}
+}
+
+func TestOpenUsesThePlatformOpener(t *testing.T) {
+	bin := testutil.BinDir(t)
+	mac := testutil.NewFake(t, bin, "open", testutil.Rule{})
+	linux := testutil.NewFake(t, bin, "xdg-open", testutil.Rule{})
+	old := goos
+	t.Cleanup(func() { goos = old })
+	be := newBackend(config.Config{})
+
+	for _, os := range []string{"darwin", "linux"} {
+		goos = os
+		if err := be.Open("https://example.com/" + os); err != nil {
+			t.Fatal(err)
+		}
+	}
+	waitFor(t, func() bool { return len(mac.Calls()) == 1 && len(linux.Calls()) == 1 })
+	if mac.Calls()[0][0] != "https://example.com/darwin" || linux.Calls()[0][0] != "https://example.com/linux" {
+		t.Fatalf("open %q xdg-open %q", mac.Calls(), linux.Calls())
+	}
+}
+
+func TestDemoBackendPretends(t *testing.T) {
+	be := newBackend(config.Config{Demo: true})
+	s, _ := be.Snapshot()
+	as, _ := be.Agents()
+	l, _ := be.Limits()
+	st, _ := be.Stats()
+	if s.Login != "you" || len(s.Mine) == 0 || len(as) == 0 || len(l) == 0 || st.Cost == 0 {
+		t.Fatalf("demo data missing: %+v %d %d %+v", s, len(as), len(l), st)
+	}
+	for _, name := range []string{"fix-api-412", "rev-api-409", "iss-api-430"} {
+		if tail, _ := be.Tail(name, 5); len(tail) == 0 {
+			t.Errorf("no demo output for %s", name)
+		}
+	}
+	for _, err := range []error{be.Start("", "", "", "", "", ""), be.Prompt("", ""), be.Focus(""), be.Close(""), be.Notify("", ""), be.Open("")} {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+}

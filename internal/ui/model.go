@@ -1102,8 +1102,11 @@ func (m model) updateKey(msg tea.KeyMsg) (model, tea.Cmd) {
 	return m, nil
 }
 
+// newProgram is tea.NewProgram; tests swap in one that reads keys from a string.
+var newProgram = tea.NewProgram
+
 // Run shows the dashboard until the user quits.
 func Run(cfg config.Config, ps agents.Prompts, w state.Watches, s state.Sizes) error {
-	_, err := tea.NewProgram(newModel(cfg, ps, w, s), tea.WithAltScreen(), tea.WithMouseCellMotion()).Run()
+	_, err := newProgram(newModel(cfg, ps, w, s), tea.WithAltScreen(), tea.WithMouseCellMotion()).Run()
 	return err
 }

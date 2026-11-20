@@ -78,10 +78,13 @@ func (b *liveBackend) Focus(agent string) error        { return herdr.FocusAgent
 func (b *liveBackend) Close(pane string) error         { return herdr.ClosePane(pane) }
 func (b *liveBackend) Notify(title, body string) error { return herdr.Notify(title, body) }
 
+// goos is runtime.GOOS; tests set it to cover both openers.
+var goos = runtime.GOOS
+
 // Open shows url in the default browser.
 func (b *liveBackend) Open(url string) error {
 	opener := "xdg-open"
-	if runtime.GOOS == "darwin" {
+	if goos == "darwin" {
 		opener = "open"
 	}
 	return exec.Command(opener, url).Start()

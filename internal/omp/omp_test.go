@@ -1,0 +1,119 @@
+package omp
+
+import (
+	"math"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/rohansharmasitoula/cutie/internal/testutil"
+)
+
+const usageJSON = `Fetching…
+{"reports":[{"provider":"anthropic","limits":[
+ {"id":"anthropic:5h","window":{"id":"5h","resetsAt":1798000000000},"amount":{"usedFraction":0.22}},
+ {"id":"anthropic:7d","window":{"id":"7d","resetsAt":1798500000000},"amount":{"usedFraction":0.63}},
+ {"id":"anthropic:7d:fable","window":{"id":"7d","resetsAt":1798500000000},"amount":{"usedFraction":0}}]}]}`
+
+func TestFetchLimits(t *testing.T) {
+	omp := testutil.NewFake(t, testutil.BinDir(t), "omp", testutil.Rule{Match: "usage", Stdout: usageJSON})
+	limits, err := FetchLimits()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(limits) != 2 {
+		t.Fatalf("per-model windows must be skipped, got %+v", limits)
+	}
+	if limits[0].Window != "5h" || limits[0].Used != 0.22 || !limits[0].ResetsAt.Equal(time.UnixMilli(1798000000000)) {
+		t.Fatalf("5h = %+v", limits[0])
+	}
+	if limits[1].Window != "7d" || limits[1].Used != 0.63 {
+		t.Fatalf("7d = %+v", limits[1])
+	}
+	if c := omp.Calls(); len(c) != 1 || len(c[0]) != 4 || c[0][0] != "usage" || c[0][1] != "--json" || c[0][2] != "-p" || c[0][3] != "anthropic" {
+		t.Fatalf("omp called as %q", c)
+	}
+}
+
+func TestFetchStats(t *testing.T) {
+	home := testutil.Isolate(t)
+	root := filepath.Join(home, "Development")
+	testutil.NewFake(t, testutil.BinDir(t), "omp", testutil.Rule{Match: "stats", Stdout: `Syncing session files...
+{"overall":{"totalCost":48.2},
+ "timeSeries":[{"timestamp":3000,"tokens":30,"cost":1},{"timestamp":1000,"tokens":10,"cost":1},{"timestamp":2000,"tokens":20,"cost":1}],
+ "byModel":[{"model":"claude-sonnet-4","totalCost":2},{"model":"claude-opus-4","totalCost":40},{"model":"gpt-x","totalCost":6.2}],
+ "byFolder":[{"folder":"-Development-web","totalCost":10},{"folder":"-Development","totalCost":5},{"folder":"-Development-api","totalCost":30},{"folder":"-elsewhere-x","totalCost":3.2}]}`})
+
+	s, err := FetchStats(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Cost != 48.2 || s.Tokens != 60 {
+		t.Fatalf("cost %v tokens %v", s.Cost, s.Tokens)
+	}
+	if len(s.HourlyTokens) != 3 || s.HourlyTokens[0] != 10 || s.HourlyTokens[2] != 30 {
+		t.Fatalf("hourly tokens must be oldest first: %v", s.HourlyTokens)
+	}
+	if s.Models[0] != (Share{"opus-4", 40}) || s.Models[1] != (Share{"gpt-x", 6.2}) || s.Models[2] != (Share{"sonnet-4", 2}) {
+		t.Fatalf("models (by cost, claude- trimmed): %+v", s.Models)
+	}
+	want := []Share{{"api", 30}, {"web", 10}, {"Development", 5}, {"elsewhere-x", 3.2}}
+	for i, w := range want {
+		if s.Folders[i] != w {
+			t.Fatalf("folders = %+v, want %+v", s.Folders, want)
+		}
+	}
+}
+
+func appendLine(t *testing.T, path, line string) {
+	t.Helper()
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if _, err := f.WriteString(line); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCostMeterSumsSessionAndSubagentsIncrementally(t *testing.T) {
+	dir := t.TempDir()
+	session := filepath.Join(dir, "s.jsonl")
+	appendLine(t, session, `{"type":"message","message":{"role":"assistant","usage":{"cost":{"total":1.5}}}}`+"\n")
+	appendLine(t, session, `{"type":"message","message":{"role":"user","usage":{"cost":{"total":99}}}}`+"\n")
+	appendLine(t, session, `{"type":"model_usage","usage":{"cost":{"total":0.25}}}`+"\n")
+	appendLine(t, session, `{"type":"note","text":"no usage here"}`+"\n")
+	if err := os.MkdirAll(filepath.Join(dir, "s", "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	appendLine(t, filepath.Join(dir, "s", "sub", "a.jsonl"), `{"type":"model_usage","usage":{"cost":{"total":2}}}`+"\n")
+
+	m := NewCostMeter()
+	near := func(got, want float64) bool { return math.Abs(got-want) < 1e-9 }
+	if c, err := m.SessionCost(session); err != nil || !near(c, 3.75) {
+		t.Fatalf("cost = %v err %v, want 3.75", c, err)
+	}
+	// A half-written line is not counted until it is complete.
+	appendLine(t, session, `{"type":"model_usage","usage":{"cost":{"total":1}}`)
+	if c, _ := m.SessionCost(session); !near(c, 3.75) {
+		t.Fatalf("partial line counted: %v", c)
+	}
+	appendLine(t, session, "}\n")
+	if c, _ := m.SessionCost(session); !near(c, 4.75) {
+		t.Fatalf("after completing the line: %v, want 4.75", c)
+	}
+	// Already-read lines are not counted twice.
+	if c, _ := m.SessionCost(session); !near(c, 4.75) {
+		t.Fatalf("re-read counted twice: %v", c)
+	}
+}
+
+func TestCostMeterWithoutSubagentFolder(t *testing.T) {
+	session := filepath.Join(t.TempDir(), "solo.jsonl")
+	appendLine(t, session, `{"type":"model_usage","usage":{"cost":{"total":0.5}}}`+"\n")
+	if c, err := NewCostMeter().SessionCost(session); err != nil || c != 0.5 {
+		t.Fatalf("cost %v err %v", c, err)
+	}
+}

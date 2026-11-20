@@ -19,5 +19,13 @@ jobs:
         run: go vet ./...
       - name: build
         run: go build ./...
-      - name: test
-        run: go test ./...
+      - name: test (race detector, 100% statement coverage)
+        run: |
+          go test -race -coverpkg=./... -coverprofile=coverage.out ./...
+          total=$(go tool cover -func=coverage.out | tail -1 | awk '{print $NF}')
+          echo "coverage: $total"
+          if [ "$total" != "100.0%" ]; then
+            echo "Coverage must stay at 100%. Uncovered functions:"
+            go tool cover -func=coverage.out | grep -v '100.0%$'
+            exit 1
+          fi

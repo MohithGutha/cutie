@@ -234,7 +234,7 @@ func StartAgent(name, kind, paneID, prompt string) error {
 		if err == nil || IsCode(err, "agent_not_ready") {
 			break
 		}
-		time.Sleep(time.Second)
+		time.Sleep(retryDelay)
 	}
 	if IsCode(err, "agent_not_ready") {
 		err = herdr(nil, "agent", "wait", name, "--until", "idle", "--timeout", fmt.Sprint(startupWait.Milliseconds()))
@@ -249,6 +249,9 @@ func StartAgent(name, kind, paneID, prompt string) error {
 }
 
 const startupWait = 10 * time.Minute
+
+// retryDelay is the pause between start attempts while a new pane's shell starts.
+var retryDelay = time.Second
 
 func PromptAgent(name, prompt string) error {
 	return herdr(nil, "agent", "prompt", name, prompt)

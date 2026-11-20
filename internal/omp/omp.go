@@ -194,10 +194,8 @@ func (c *CostMeter) fileTotal(path string) (float64, error) {
 		return 0, err
 	}
 	defer f.Close()
-	if _, err := f.Seek(fc.offset, io.SeekStart); err != nil {
-		return 0, err
-	}
-	r := bufio.NewReaderSize(f, 256*1024)
+	// Read on from where the last call stopped; a section reader has no seek to fail.
+	r := bufio.NewReaderSize(io.NewSectionReader(f, fc.offset, 1<<62), 256*1024)
 	for {
 		line, err := r.ReadBytes('\n')
 		if err == io.EOF {

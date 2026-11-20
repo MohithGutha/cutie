@@ -1,2 +1,3 @@
 /cutie
 *.test
+coverage.out

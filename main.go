@@ -14,10 +14,16 @@ import (
 	"github.com/rohansharmasitoula/cutie/internal/utils"
 )
 
+// exit and runUI are os.Exit and ui.Run; tests swap them so main runs in-process.
+var (
+	exit  = os.Exit
+	runUI = ui.Run
+)
+
 func main() {
 	if err := run(); err != nil {
 		fmt.Fprintln(os.Stderr, "cutie:", err)
-		os.Exit(1)
+		exit(1)
 	}
 }
 
@@ -38,5 +44,5 @@ func run() error {
 	if err != nil {
 		return utils.Wrap("loading sizes", err)
 	}
-	return ui.Run(cfg, prompts, watches, sizes)
+	return runUI(cfg, prompts, watches, sizes)
 }
