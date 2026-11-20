@@ -65,6 +65,22 @@ CUTIE_DEMO=1 cutie
 
 ## Configuration
 
+Settings come from three places, each overriding the one before: built-in defaults, the config file, then `CUTIE_*` environment variables.
+
+### Config file
+
+cutie reads `config.toml` from its folder (`~/Library/Application Support/cutie/` on macOS, `~/.config/cutie/` on Linux), or the file named by `CUTIE_CONFIG`. Every setting is optional; copy [`config.example.toml`](config.example.toml) to start. An unknown key or an invalid value stops cutie with the file and setting named, so a typo never passes silently.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `agent.kind` | `omp` | herdr agent kind to start: `omp`, `claude`, `codex`, … |
+| `github.interval_seconds` | `60` | Seconds between GitHub refreshes (minimum 10) |
+| `watch.interval_minutes` | `30` | Minutes between watcher checks (minimum 1) |
+| `watch.guard_percent` | `85` | Pause watchers when the Claude 5 hour window passes this percentage |
+| `prompts.dir` | cutie's folder `/prompts` | Folder of prompt overrides; `~` is your home, a relative path is taken from the config file's folder |
+
+### Environment
+
 | Variable | Default | Meaning |
 |---|---|---|
 | `CUTIE_ROOT` | `~/Development` | Folder holding your clones, directly or one folder down, named after the repo |
@@ -73,12 +89,13 @@ CUTIE_DEMO=1 cutie
 | `CUTIE_WATCH_MINUTES` | `30` | Minutes between watcher checks |
 | `CUTIE_GUARD` | `85` | Pause watchers when the Claude 5 hour window passes this percentage |
 | `CUTIE_DEMO` | unset | `1` shows made-up data and calls nothing |
+| `CUTIE_CONFIG` | unset | Config file to read instead of `config.toml` in cutie's folder; it must exist |
 
 ### Prompts
 
 cutie sends an agent one of four messages. The built-in ones work with any agent: they ask it to read the PR with `gh`, fix or review it, commit locally, and **never push or post to GitHub**.
 
-To use your own, put a file with the same name in `~/Library/Application Support/cutie/prompts/` (macOS) or `~/.config/cutie/prompts/` (Linux):
+To use your own, put a file with the same name in `~/Library/Application Support/cutie/prompts/` (macOS) or `~/.config/cutie/prompts/` (Linux), or in the folder set by `prompts.dir`:
 
 | File | Sent when |
 |---|---|
@@ -143,7 +160,7 @@ herdr notifications fire when an agent starts waiting for you and when a watched
 
 ### Files
 
-cutie keeps `watches.json`, `sizes.json` and `prompts/` in `~/Library/Application Support/cutie/` (macOS) or `~/.config/cutie/` (Linux).
+cutie keeps `config.toml`, `watches.json`, `sizes.json` and `prompts/` in `~/Library/Application Support/cutie/` (macOS) or `~/.config/cutie/` (Linux).
 
 ## Project layout
 

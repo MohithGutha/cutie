@@ -1,0 +1,26 @@
+# cutie config file: an example to copy, not read from here.
+#
+# cutie reads config.toml from its folder
+#   macOS: ~/Library/Application Support/cutie/config.toml
+#   Linux: ~/.config/cutie/config.toml
+# or the file named by $CUTIE_CONFIG. Every setting is optional; a CUTIE_* variable,
+# when set, wins over the same setting here.
+
+[agent]
+# herdr agent kind to start on a PR or issue: omp, claude, codex, … (CUTIE_AGENT)
+kind = "claude"
+
+[github]
+# Seconds between GitHub refreshes, at least 10. (CUTIE_INTERVAL)
+interval_seconds = 60
+
+[watch]
+# Minutes between watcher checks, at least 1. (CUTIE_WATCH_MINUTES)
+interval_minutes = 30
+# Pause watchers when the 5 hour Claude window passes this percentage, 1–100. (CUTIE_GUARD)
+guard_percent = 85
+
+[prompts]
+# Folder whose fix-start.md, review-start.md, … replace the built-in prompts.
+# "~" is your home folder; a relative path is taken from this file's folder.
+dir = "~/cutie-prompts"

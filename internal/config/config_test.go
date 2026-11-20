@@ -6,13 +6,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rohansharmasitoula/cutie/internal/state"
 	"github.com/rohansharmasitoula/cutie/internal/testutil"
 )
 
 // clearEnv unsets every CUTIE_* variable for the test, so the developer's own
 // settings never leak into it.
 func clearEnv(t *testing.T) {
-	for _, k := range []string{"CUTIE_ROOT", "CUTIE_AGENT", "CUTIE_INTERVAL", "CUTIE_WATCH_MINUTES", "CUTIE_GUARD", "CUTIE_DEMO"} {
+	for _, k := range []string{"CUTIE_ROOT", "CUTIE_AGENT", "CUTIE_INTERVAL", "CUTIE_WATCH_MINUTES", "CUTIE_GUARD", "CUTIE_DEMO", "CUTIE_CONFIG"} {
 		t.Setenv(k, "")
 	}
 }
@@ -27,7 +28,7 @@ func TestDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := Config{Root: filepath.Join(home, "Development"), Interval: 60 * time.Second, Guard: 0.85,
-		WatchGap: 30 * time.Minute, AgentKind: "omp", HasOmp: false, Demo: false}
+		WatchGap: 30 * time.Minute, AgentKind: "omp", PromptsDir: filepath.Join(state.Dir(), "prompts"), HasOmp: false, Demo: false}
 	if c != want {
 		t.Fatalf("got  %+v\nwant %+v", c, want)
 	}
@@ -56,7 +57,8 @@ func TestEnvOverrides(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := Config{Root: "/src", Interval: 15 * time.Second, Guard: 0.70, WatchGap: 5 * time.Minute, AgentKind: "claude"}
+	want := Config{Root: "/src", Interval: 15 * time.Second, Guard: 0.70, WatchGap: 5 * time.Minute, AgentKind: "claude",
+		PromptsDir: filepath.Join(state.Dir(), "prompts")}
 	if c != want {
 		t.Fatalf("got  %+v\nwant %+v", c, want)
 	}

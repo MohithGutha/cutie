@@ -15,7 +15,7 @@ import (
 // setup gives main a clean environment and records how it ends.
 func setup(t *testing.T) (ran *bool, code *int) {
 	t.Helper()
-	for _, k := range []string{"CUTIE_ROOT", "CUTIE_AGENT", "CUTIE_INTERVAL", "CUTIE_WATCH_MINUTES", "CUTIE_GUARD", "CUTIE_DEMO"} {
+	for _, k := range []string{"CUTIE_ROOT", "CUTIE_AGENT", "CUTIE_INTERVAL", "CUTIE_WATCH_MINUTES", "CUTIE_GUARD", "CUTIE_DEMO", "CUTIE_CONFIG"} {
 		t.Setenv(k, "")
 	}
 	testutil.Isolate(t)
@@ -66,5 +66,21 @@ func TestRunNamesTheFileThatFailedToLoad(t *testing.T) {
 				t.Fatalf("err = %v, want %q", err, want)
 			}
 		})
+	}
+}
+
+func TestRunLoadsPromptsFromTheConfiguredFolder(t *testing.T) {
+	setup(t)
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "fix-start.md"), []byte("{{ broken"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg := filepath.Join(t.TempDir(), "config.toml")
+	if err := os.WriteFile(cfg, []byte("[prompts]\ndir = \""+dir+"\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CUTIE_CONFIG", cfg)
+	if err := run(); err == nil || !strings.Contains(err.Error(), "loading prompts") {
+		t.Fatalf("prompts.dir should be read: %v", err)
 	}
 }

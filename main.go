@@ -5,7 +5,6 @@ package main
 import (
 	"fmt"
 	"os"
-	"path/filepath"
 
 	"github.com/rohansharmasitoula/cutie/internal/agents"
 	"github.com/rohansharmasitoula/cutie/internal/config"
@@ -32,7 +31,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	prompts, err := agents.LoadPrompts(filepath.Join(state.Dir(), "prompts"))
+	prompts, err := agents.LoadPrompts(cfg.PromptsDir)
 	if err != nil {
 		return utils.Wrap("loading prompts", err)
 	}
