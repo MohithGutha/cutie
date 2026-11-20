@@ -73,7 +73,7 @@ func TestStartAgentRetriesThenGivesUp(t *testing.T) {
 	h := testutil.NewFake(t, testutil.BinDir(t), "herdr",
 		testutil.Rule{Match: "agent start", Stderr: `{"error":{"code":"pane_not_ready","message":"shell starting"}}`, Exit: 1})
 
-	err := StartAgent("a", "claude", "p1", "x")
+	err := StartAgent("a", "claude", "p1", "x", nil)
 	if !IsCode(err, "pane_not_ready") {
 		t.Fatalf("err = %v", err)
 	}
@@ -90,7 +90,7 @@ func TestStartAgentReportsAnUnansweredQuestion(t *testing.T) {
 		testutil.Rule{Match: "agent start", Stderr: `{"error":{"code":"agent_not_ready","message":"trust?"}}`, Exit: 1},
 		testutil.Rule{Match: "agent wait", Stderr: `{"error":{"code":"timeout","message":"still waiting"}}`, Exit: 1},
 	)
-	err := StartAgent("fix-api-1", "claude", "p1", "x")
+	err := StartAgent("fix-api-1", "claude", "p1", "x", nil)
 	if err == nil || !strings.Contains(err.Error(), "fix-api-1 is waiting for you") || !IsCode(err, "timeout") {
 		t.Fatalf("err = %v", err)
 	}

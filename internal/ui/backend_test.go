@@ -35,7 +35,7 @@ func TestLiveBackendDelegatesToTheCLIs(t *testing.T) {
 		testutil.Rule{Match: "usage", Stdout: `{"reports":[]}`},
 		testutil.Rule{Match: "stats", Stdout: `{"overall":{"totalCost":1}}`},
 	)
-	be := newBackend(config.Config{Root: filepath.Join(home, "src")})
+	be := newBackend(config.Config{Folders: folders(filepath.Join(home, "src"))})
 
 	if s, err := be.Snapshot(); err != nil || s.Login != "me" {
 		t.Fatalf("snapshot %+v %v", s, err)
@@ -53,10 +53,10 @@ func TestLiveBackendDelegatesToTheCLIs(t *testing.T) {
 	if s, err := be.Stats(); err != nil || s.Cost != 1 {
 		t.Fatalf("stats %+v %v", s, err)
 	}
-	if err := be.Start("api", "fix #1", "/src/api", "fix-api-1", "claude", "go"); err != nil {
+	if err := be.Start("api", "fix #1", "/src/api", "fix-api-1", "claude", "go", []string{"--model", "x y"}); err != nil {
 		t.Fatal(err)
 	}
-	if c := herdr.CallsWith("agent start"); len(c) != 1 || !strings.Contains(strings.Join(c[0], " "), "--pane p9") {
+	if c := herdr.CallsWith("agent start"); len(c) != 1 || !strings.HasSuffix(strings.Join(c[0], "|"), "--pane|p9|--timeout|60000|--|--model|x y") {
 		t.Fatalf("start = %q", c)
 	}
 	for _, err := range []error{be.Prompt("a", "hi"), be.Focus("a"), be.Close("p1"), be.Notify("t", "b")} {
@@ -73,7 +73,7 @@ func TestLiveBackendDelegatesToTheCLIs(t *testing.T) {
 
 func TestLiveStartFailsWhenNoPane(t *testing.T) {
 	testutil.NewFake(t, testutil.BinDir(t), "herdr", testutil.Rule{Exit: 1})
-	if err := newBackend(config.Config{}).Start("api", "t", "/d", "a", "claude", "p"); err == nil {
+	if err := newBackend(config.Config{}).Start("api", "t", "/d", "a", "claude", "p", nil); err == nil {
 		t.Fatal("expected an error")
 	}
 }
@@ -112,7 +112,7 @@ func TestDemoBackendPretends(t *testing.T) {
 			t.Errorf("no demo output for %s", name)
 		}
 	}
-	for _, err := range []error{be.Start("", "", "", "", "", ""), be.Prompt("", ""), be.Focus(""), be.Close(""), be.Notify("", ""), be.Open("")} {
+	for _, err := range []error{be.Start("", "", "", "", "", "", nil), be.Prompt("", ""), be.Focus(""), be.Close(""), be.Notify("", ""), be.Open("")} {
 		if err != nil {
 			t.Fatal(err)
 		}

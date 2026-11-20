@@ -226,11 +226,16 @@ func FreePane(wsLabel, tabLabel, dir string) (string, error) {
 // shell pane and submits the prompt. A just-created pane may still be starting its
 // shell, so the start is retried briefly. An agent that stops at a startup question
 // (e.g. Claude asking whether to trust the folder) gets the prompt once the user has
-// answered it, waiting up to startupWait.
-func StartAgent(name, kind, paneID, prompt string) error {
+// answered it, waiting up to startupWait. args go to the agent's command line; herdr
+// quotes each one for the pane's shell.
+func StartAgent(name, kind, paneID, prompt string, args []string) error {
+	start := []string{"agent", "start", name, "--kind", kind, "--pane", paneID, "--timeout", "60000"}
+	if len(args) > 0 {
+		start = append(append(start, "--"), args...)
+	}
 	var err error
 	for range 5 {
-		err = herdr(nil, "agent", "start", name, "--kind", kind, "--pane", paneID, "--timeout", "60000")
+		err = herdr(nil, start...)
 		if err == nil || IsCode(err, "agent_not_ready") {
 			break
 		}

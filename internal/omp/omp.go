@@ -68,7 +68,8 @@ type Stats struct {
 }
 
 // FetchStats runs `omp stats --json`, which first syncs new session files (a few seconds).
-func FetchStats(root string) (Stats, error) {
+// Spend per folder is named relative to the closest of roots.
+func FetchStats(roots []string) (Stats, error) {
 	var resp struct {
 		Overall struct {
 			TotalCost float64 `json:"totalCost"`
@@ -99,18 +100,30 @@ func FetchStats(root string) (Stats, error) {
 	for _, m := range resp.ByModel {
 		s.Models = append(s.Models, Share{strings.TrimPrefix(m.Model, "claude-"), m.TotalCost})
 	}
-	prefix := sessionFolderPrefix(root)
 	for _, f := range resp.ByFolder {
-		name := strings.TrimPrefix(f.Folder, prefix)
-		if name == "" {
-			name = filepath.Base(root)
-		}
-		s.Folders = append(s.Folders, Share{strings.Trim(name, "-"), f.TotalCost})
+		s.Folders = append(s.Folders, Share{folderName(f.Folder, roots), f.TotalCost})
 	}
 	byCost := func(xs []Share) { sort.Slice(xs, func(i, j int) bool { return xs[i].Cost > xs[j].Cost }) }
 	byCost(s.Models)
 	byCost(s.Folders)
 	return s, nil
+}
+
+// folderName shortens omp's session folder name to the part below the longest of roots
+// it falls under; the root itself is named by its last element.
+func folderName(folder string, roots []string) string {
+	best, base := "", ""
+	for _, root := range roots {
+		prefix := sessionFolderPrefix(root)
+		if (folder == prefix || strings.HasPrefix(folder, prefix+"-")) && len(prefix) > len(best) {
+			best, base = prefix, filepath.Base(root)
+		}
+	}
+	name := strings.TrimPrefix(folder, best)
+	if best != "" && name == "" {
+		name = base
+	}
+	return strings.Trim(name, "-")
 }
 
 // sessionFolderPrefix is how omp names the session folder of root: the path below

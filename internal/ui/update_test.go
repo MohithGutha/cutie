@@ -135,9 +135,9 @@ func cursorTo(t *testing.T, m model, match func(item) bool) model {
 func fixture(t *testing.T) (model, *fakeBackend) {
 	t.Helper()
 	root := t.TempDir()
-	mkdir(t, root, "api")
-	mkdir(t, root, "web")
-	m, fb := newTestModel(t, config.Config{Root: root, AgentKind: "claude", HasOmp: true, Guard: 0.85, WatchGap: 30 * time.Minute, Interval: time.Minute})
+	gitClone(t, root, "api")
+	gitClone(t, root, "web")
+	m, fb := newTestModel(t, config.Config{Folders: []config.Folder{{Path: root, StartIn: config.StartInClone}}, AgentKind: "claude", HasOmp: true, Guard: 0.85, WatchGap: 30 * time.Minute, Interval: time.Minute})
 	inReview := minePR("api", 2)
 	inReview.Status, inReview.LastFeedback = github.StatusInReview, time.Time{}
 	m.mine = []github.PR{minePR("api", 1), inReview}

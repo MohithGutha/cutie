@@ -20,8 +20,9 @@ type backend interface {
 	Limits() ([]omp.Limit, error)
 	Stats() (omp.Stats, error)
 
-	// Start opens a pane in workspace ws, tab tab (rooted at dir) and starts the agent.
-	Start(ws, tab, dir, agent, kind, prompt string) error
+	// Start opens a pane in workspace ws, tab tab (rooted at dir) and starts the agent
+	// with args on its command line.
+	Start(ws, tab, dir, agent, kind, prompt string, args []string) error
 	Prompt(agent, text string) error
 	Focus(agent string) error
 	Close(pane string) error
@@ -33,11 +34,15 @@ func newBackend(cfg config.Config) backend {
 	if cfg.Demo {
 		return newDemoBackend()
 	}
-	return &liveBackend{root: cfg.Root, gh: github.NewFetcher(), meter: omp.NewCostMeter()}
+	roots := make([]string, len(cfg.Folders))
+	for i, f := range cfg.Folders {
+		roots[i] = f.Path
+	}
+	return &liveBackend{roots: roots, gh: github.NewFetcher(), meter: omp.NewCostMeter()}
 }
 
 type liveBackend struct {
-	root  string
+	roots []string
 	gh    *github.Fetcher
 	meter *omp.CostMeter
 }
@@ -63,14 +68,14 @@ func (b *liveBackend) Tail(agent string, lines int) ([]string, error) {
 	return herdr.AgentTail(agent, lines)
 }
 func (b *liveBackend) Limits() ([]omp.Limit, error) { return omp.FetchLimits() }
-func (b *liveBackend) Stats() (omp.Stats, error)    { return omp.FetchStats(b.root) }
+func (b *liveBackend) Stats() (omp.Stats, error)    { return omp.FetchStats(b.roots) }
 
-func (b *liveBackend) Start(ws, tab, dir, agent, kind, prompt string) error {
+func (b *liveBackend) Start(ws, tab, dir, agent, kind, prompt string, args []string) error {
 	pane, err := herdr.FreePane(ws, tab, dir)
 	if err != nil {
 		return err
 	}
-	return herdr.StartAgent(agent, kind, pane, prompt)
+	return herdr.StartAgent(agent, kind, pane, prompt, args)
 }
 
 func (b *liveBackend) Prompt(agent, text string) error { return herdr.PromptAgent(agent, text) }
@@ -108,12 +113,12 @@ func (b *demoBackend) Snapshot() (github.Snapshot, error) {
 func (b *demoBackend) Agents() ([]herdr.Agent, error) {
 	return demoAgents(b.mine, b.review, b.issues), nil
 }
-func (b *demoBackend) Tail(agent string, _ int) ([]string, error) { return demoTail(agent), nil }
-func (b *demoBackend) Limits() ([]omp.Limit, error)               { l, _, _ := demoUsage(); return l, nil }
-func (b *demoBackend) Stats() (omp.Stats, error)                  { _, s, _ := demoUsage(); return s, nil }
-func (b *demoBackend) Start(_, _, _, _, _, _ string) error        { return nil }
-func (b *demoBackend) Prompt(string, string) error                { return nil }
-func (b *demoBackend) Focus(string) error                         { return nil }
-func (b *demoBackend) Close(string) error                         { return nil }
-func (b *demoBackend) Notify(string, string) error                { return nil }
-func (b *demoBackend) Open(string) error                          { return nil }
+func (b *demoBackend) Tail(agent string, _ int) ([]string, error)      { return demoTail(agent), nil }
+func (b *demoBackend) Limits() ([]omp.Limit, error)                    { l, _, _ := demoUsage(); return l, nil }
+func (b *demoBackend) Stats() (omp.Stats, error)                       { _, s, _ := demoUsage(); return s, nil }
+func (b *demoBackend) Start(_, _, _, _, _, _ string, _ []string) error { return nil }
+func (b *demoBackend) Prompt(string, string) error                     { return nil }
+func (b *demoBackend) Focus(string) error                              { return nil }
+func (b *demoBackend) Close(string) error                              { return nil }
+func (b *demoBackend) Notify(string, string) error                     { return nil }
+func (b *demoBackend) Open(string) error                               { return nil }

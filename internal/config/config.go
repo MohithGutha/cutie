@@ -18,7 +18,8 @@ import (
 )
 
 type Config struct {
-	Root       string        // folder that holds one clone per repo, named after the repo
+	Folders    []Folder      // where clones live, searched in order; never empty after Load
+	AgentArgs  []string      // extra arguments for every agent, unless its folder sets its own
 	Interval   time.Duration // GitHub refresh interval
 	Guard      float64       // pause watchers when the 5 hour Claude window passes this fraction
 	WatchGap   time.Duration // minimum time between watcher runs
@@ -29,12 +30,42 @@ type Config struct {
 	Demo       bool          // CUTIE_DEMO=1: made-up data, no GitHub, herdr or omp calls
 }
 
+// Folder is a folder holding clones, and how agents for its repos start.
+type Folder struct {
+	Path    string   // searched for clones: the folder itself, its folders and one level below those
+	StartIn string   // StartInClone: an agent's tab opens in the clone; StartInFolder: at Path
+	Agent   string   // agent kind for this folder's repos; "" uses Config.AgentKind
+	Args    []string // agent arguments for this folder's repos; nil uses Config.AgentArgs
+}
+
+const (
+	StartInClone  = "clone"
+	StartInFolder = "folder"
+)
+
+// AgentFor is the agent kind and arguments used for repos found in f.
+func (c Config) AgentFor(f Folder) (kind string, args []string) {
+	kind, args = c.AgentKind, c.AgentArgs
+	if f.Agent != "" {
+		kind = f.Agent
+	}
+	if f.Args != nil {
+		args = f.Args
+	}
+	return kind, args
+}
+
+// agentSettings is an [agent] table, at the top or inside a folder. Args is a pointer
+// so a folder's `args = []` (no arguments) differs from leaving args out (inherit).
+type agentSettings struct {
+	Kind *string   `toml:"kind"`
+	Args *[]string `toml:"args"`
+}
+
 // fileSettings is the config file. Pointers tell a setting left out of the file from
 // one set to zero, so a zero is checked rather than mistaken for "use the default".
 type fileSettings struct {
-	Agent struct {
-		Kind *string `toml:"kind"`
-	} `toml:"agent"`
+	Agent  agentSettings `toml:"agent"`
 	GitHub struct {
 		IntervalSeconds *int `toml:"interval_seconds"`
 	} `toml:"github"`
@@ -45,6 +76,11 @@ type fileSettings struct {
 	Prompts struct {
 		Dir *string `toml:"dir"`
 	} `toml:"prompts"`
+	Folders []struct {
+		Path    *string       `toml:"path"`
+		StartIn *string       `toml:"start_in"`
+		Agent   agentSettings `toml:"agent"`
+	} `toml:"folders"`
 }
 
 // Path is the config file Load reads: $CUTIE_CONFIG when set (explicit: it must exist),
@@ -71,12 +107,12 @@ func Load() (Config, error) {
 	if err := c.loadEnv(); err != nil {
 		return c, err
 	}
-	if c.Root == "" {
+	if len(c.Folders) == 0 {
 		home, err := os.UserHomeDir()
 		if err != nil {
 			return c, err
 		}
-		c.Root = filepath.Join(home, "Development")
+		c.Folders = []Folder{{Path: filepath.Join(home, "Development"), StartIn: StartInClone}}
 	}
 	_, err := exec.LookPath("omp")
 	c.HasOmp = err == nil
@@ -111,11 +147,15 @@ func (c *Config) loadFile() error {
 		return fmt.Errorf("%s: %s must be %s, got %v", path, key, want, got)
 	}
 
-	if v := f.Agent.Kind; v != nil {
-		if *v == "" {
-			return bad("agent.kind", "an agent kind such as omp or claude", `""`)
-		}
-		c.AgentKind = *v
+	kind, args, err := agentFrom(f.Agent, "agent", path)
+	if err != nil {
+		return err
+	}
+	if kind != "" {
+		c.AgentKind = kind
+	}
+	if args != nil {
+		c.AgentArgs = args
 	}
 	if v := f.GitHub.IntervalSeconds; v != nil {
 		if *v < 10 {
@@ -145,29 +185,77 @@ func (c *Config) loadFile() error {
 		}
 		c.PromptsDir = dir
 	}
+	for i, fs := range f.Folders {
+		key := fmt.Sprintf("folders[%d]", i+1)
+		if fs.Path == nil || *fs.Path == "" {
+			return bad(key+".path", "the folder holding your clones", `""`)
+		}
+		dir, err := resolve(*fs.Path, filepath.Dir(path))
+		if err != nil {
+			return fmt.Errorf("%s: %s.path: %w", path, key, err)
+		}
+		folder := Folder{Path: dir, StartIn: StartInClone}
+		if fs.StartIn != nil {
+			if *fs.StartIn != StartInClone && *fs.StartIn != StartInFolder {
+				return bad(key+".start_in", `"clone" or "folder"`, fmt.Sprintf("%q", *fs.StartIn))
+			}
+			folder.StartIn = *fs.StartIn
+		}
+		if folder.Agent, folder.Args, err = agentFrom(fs.Agent, key+".agent", path); err != nil {
+			return err
+		}
+		c.Folders = append(c.Folders, folder)
+	}
 	c.File = path
 	return nil
+}
+
+// agentFrom checks an [agent] table found at key in the config file at path. It returns
+// "" and nil for settings the table leaves out.
+func agentFrom(a agentSettings, key, path string) (kind string, args []string, err error) {
+	if a.Kind != nil {
+		if *a.Kind == "" {
+			return "", nil, fmt.Errorf("%s: %s.kind must be an agent kind such as omp or claude, got \"\"", path, key)
+		}
+		kind = *a.Kind
+	}
+	if a.Args != nil {
+		// herdr quotes each argument, so a shell would not expand "~/": cutie does.
+		args = make([]string, len(*a.Args))
+		for i, arg := range *a.Args {
+			if args[i], err = expandHome(arg); err != nil {
+				return "", nil, fmt.Errorf("%s: %s.args: %w", path, key, err)
+			}
+		}
+	}
+	return kind, args, nil
+}
+
+// expandHome replaces a leading "~/" (or a lone "~") with your home folder.
+func expandHome(p string) (string, error) {
+	if p != "~" && !strings.HasPrefix(p, "~/") {
+		return p, nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, strings.TrimPrefix(p, "~")), nil
 }
 
 // resolve turns a path from the config file into an absolute one: "~" is your home
 // folder, and a relative path is taken from the config file's folder.
 func resolve(p, base string) (string, error) {
-	if p == "~" || strings.HasPrefix(p, "~/") {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return "", err
-		}
-		return filepath.Join(home, strings.TrimPrefix(p, "~")), nil
-	}
-	if filepath.IsAbs(p) {
-		return p, nil
+	p, err := expandHome(p)
+	if err != nil || filepath.IsAbs(p) {
+		return p, err
 	}
 	return filepath.Join(base, p), nil
 }
 
 func (c *Config) loadEnv() error {
 	if s := os.Getenv("CUTIE_ROOT"); s != "" {
-		c.Root = s
+		c.Folders = []Folder{{Path: s, StartIn: StartInClone}} // one folder, as before the config file
 	}
 	if s := os.Getenv("CUTIE_AGENT"); s != "" {
 		c.AgentKind = s

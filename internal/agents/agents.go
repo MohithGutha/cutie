@@ -89,12 +89,14 @@ type Prompts struct {
 // PromptData is what a PR prompt template can use, e.g. {{.URL}} or {{.Branch}}.
 type PromptData struct {
 	URL, Repo, Branch, Base, Author, HeadShort string
+	Dir                                        string // the clone; "" when none was found
 	Number                                     int
 }
 
 // IssueData is what the issue prompt template can use, e.g. {{.URL}} or {{.Title}}.
 type IssueData struct {
 	URL, Repo, Title, Author string
+	Dir                      string // the clone; "" when none was found
 	Number                   int
 }
 
@@ -119,13 +121,15 @@ func LoadPrompts(dir string) (Prompts, error) {
 	return ps, nil
 }
 
-// Start is the first message to a new agent for the PR.
-func (ps Prompts) Start(p github.PR) (string, error) { return ps.render(p, "start") }
+// Start is the first message to a new agent for the PR whose clone is at dir.
+func (ps Prompts) Start(p github.PR, dir string) (string, error) { return ps.render(p, dir, "start") }
 
 // FollowUp is what a watcher sends the PR's existing agent when new activity arrives.
-func (ps Prompts) FollowUp(p github.PR) (string, error) { return ps.render(p, "followup") }
+func (ps Prompts) FollowUp(p github.PR, dir string) (string, error) {
+	return ps.render(p, dir, "followup")
+}
 
-func (ps Prompts) render(p github.PR, stage string) (string, error) {
+func (ps Prompts) render(p github.PR, dir, stage string) (string, error) {
 	side := "review"
 	if p.Mine {
 		side = "fix"
@@ -135,13 +139,13 @@ func (ps Prompts) render(p github.PR, stage string) (string, error) {
 		head = head[:7]
 	}
 	return ps.execute(side+"-"+stage, PromptData{
-		URL: p.URL, Repo: p.Repo, Branch: p.Branch, Base: p.Base, Author: p.Author, HeadShort: head, Number: p.Number,
+		URL: p.URL, Repo: p.Repo, Branch: p.Branch, Base: p.Base, Author: p.Author, HeadShort: head, Dir: dir, Number: p.Number,
 	})
 }
 
-// IssueStart is the first message to a new agent for the issue.
-func (ps Prompts) IssueStart(i github.Issue) (string, error) {
-	return ps.execute("issue-start", IssueData{URL: i.URL, Repo: i.Repo, Title: i.Title, Author: i.Author, Number: i.Number})
+// IssueStart is the first message to a new agent for the issue whose clone is at dir.
+func (ps Prompts) IssueStart(i github.Issue, dir string) (string, error) {
+	return ps.execute("issue-start", IssueData{URL: i.URL, Repo: i.Repo, Title: i.Title, Author: i.Author, Dir: dir, Number: i.Number})
 }
 
 func (ps Prompts) execute(name string, data any) (string, error) {

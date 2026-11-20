@@ -30,24 +30,31 @@ type fakeBackend struct {
 
 	starts   []startCall
 	prompts  []string // agent names prompted
+	texts    []string // what each prompt said
 	notified []string // titles
 	focused  []string
 	opened   []string
 	closed   []string // pane ids
 }
 
-type startCall struct{ ws, tab, dir, agent, kind, prompt string }
+type startCall struct {
+	ws, tab, dir, agent, kind, prompt string
+	args                              []string
+}
 
 func (f *fakeBackend) Snapshot() (github.Snapshot, error) { return f.snap, nil }
 func (f *fakeBackend) Agents() ([]herdr.Agent, error)     { return f.agents, nil }
 func (f *fakeBackend) Limits() ([]omp.Limit, error)       { return f.limits, nil }
 func (f *fakeBackend) Stats() (omp.Stats, error)          { return f.stats, nil }
 func (f *fakeBackend) Tail(string, int) ([]string, error) { return f.tail, f.tailErr }
-func (f *fakeBackend) Start(ws, tab, dir, agent, kind, prompt string) error {
-	f.starts = append(f.starts, startCall{ws, tab, dir, agent, kind, prompt})
+func (f *fakeBackend) Start(ws, tab, dir, agent, kind, prompt string, args []string) error {
+	f.starts = append(f.starts, startCall{ws, tab, dir, agent, kind, prompt, args})
 	return nil
 }
-func (f *fakeBackend) Prompt(agent, _ string) error { f.prompts = append(f.prompts, agent); return nil }
+func (f *fakeBackend) Prompt(agent, text string) error {
+	f.prompts, f.texts = append(f.prompts, agent), append(f.texts, text)
+	return nil
+}
 func (f *fakeBackend) Notify(title, _ string) error {
 	f.notified = append(f.notified, title)
 	return nil
@@ -81,29 +88,28 @@ func mkdir(t *testing.T, parts ...string) string {
 	return d
 }
 
-func TestRepoDirFindsClonesByFolderName(t *testing.T) {
+func TestCloneForUsesTheFolders(t *testing.T) {
 	root := t.TempDir()
-	direct := mkdir(t, root, "api")
-	nested := mkdir(t, root, "acme", "web")
-	m, _ := newTestModel(t, config.Config{Root: root})
+	direct := gitClone(t, root, "api")
+	nested := gitClone(t, root, "acme", "web")
+	m, _ := newTestModel(t, config.Config{Folders: folders(root)})
 
-	if d, err := m.repoDir("acme/api", "api"); err != nil || d != direct {
-		t.Fatalf("direct: %q %v", d, err)
+	if d, f, err := m.cloneFor("acme/api"); err != nil || d != direct || f.Path != root {
+		t.Fatalf("direct: %q %+v %v", d, f, err)
 	}
-	if d, err := m.repoDir("acme/web", "web"); err != nil || d != nested {
+	if d, _, err := m.cloneFor("acme/web"); err != nil || d != nested {
 		t.Fatalf("one level down: %q %v", d, err)
 	}
-	_, err := m.repoDir("acme/nope", "nope")
-	if err == nil || !strings.Contains(err.Error(), "no clone of acme/nope in "+root) {
+	if _, _, err := m.cloneFor("acme/nope"); err == nil || !strings.Contains(err.Error(), "no clone of acme/nope in "+root) {
 		t.Fatalf("missing clone: %v", err)
 	}
-	// Today the folder name alone decides: a different owner's repo with the same name
-	// opens this clone.
-	if d, _ := m.repoDir("someone-else/api", "api"); d != direct {
-		t.Fatalf("name-only match: %q", d)
+	// The clone at api belongs to acme/api, so someone else's api is not opened there
+	// (clones.Find has the rules).
+	if _, _, err := m.cloneFor("someone-else/api"); err == nil {
+		t.Fatal("a clone of a different owner's repo must not be used")
 	}
 	m.cfg.Demo = true
-	if d, err := m.repoDir("acme/nope", "nope"); d != "" || err != nil {
+	if d, f, err := m.cloneFor("acme/nope"); d != "" || f.Path != "" || err != nil {
 		t.Fatalf("demo: %q %v", d, err)
 	}
 }
@@ -127,8 +133,8 @@ func runCmds(t *testing.T, m *model) {
 
 func TestWatcherStartsAnAgentWhenNoneIsLive(t *testing.T) {
 	root := t.TempDir()
-	dir := mkdir(t, root, "api")
-	m, fb := newTestModel(t, config.Config{Root: root, AgentKind: "claude"})
+	dir := gitClone(t, root, "api")
+	m, fb := newTestModel(t, config.Config{Folders: folders(root), AgentKind: "claude"})
 	p := minePR("api", 7)
 	m.mine = []github.PR{p}
 	m.watches[p.Key()] = "" // watched before any feedback
@@ -156,8 +162,8 @@ func TestWatcherStartsAnAgentWhenNoneIsLive(t *testing.T) {
 
 func TestWatcherWakesAnIdleAgentAndWaitsForABusyOne(t *testing.T) {
 	root := t.TempDir()
-	mkdir(t, root, "api")
-	m, fb := newTestModel(t, config.Config{Root: root, AgentKind: "claude"})
+	gitClone(t, root, "api")
+	m, fb := newTestModel(t, config.Config{Folders: folders(root), AgentKind: "claude"})
 	idle, busy, blocked := minePR("api", 1), minePR("api", 2), minePR("api", 3)
 	m.mine = []github.PR{idle, busy, blocked}
 	for _, p := range m.mine {
@@ -181,8 +187,8 @@ func TestWatcherWakesAnIdleAgentAndWaitsForABusyOne(t *testing.T) {
 
 func TestWatcherHoldsWhilePausedOrQuiet(t *testing.T) {
 	root := t.TempDir()
-	mkdir(t, root, "api")
-	m, fb := newTestModel(t, config.Config{Root: root})
+	gitClone(t, root, "api")
+	m, fb := newTestModel(t, config.Config{Folders: folders(root)})
 	p := minePR("api", 1)
 	m.mine = []github.PR{p}
 
@@ -200,7 +206,7 @@ func TestWatcherHoldsWhilePausedOrQuiet(t *testing.T) {
 }
 
 func TestWatchOfAClosedPRIsDropped(t *testing.T) {
-	m, _ := newTestModel(t, config.Config{Root: t.TempDir()})
+	m, _ := newTestModel(t, config.Config{Folders: folders(t.TempDir())})
 	m.watches["acme/api#99"] = "x"
 	runCmds(t, &m)
 	if _, ok := m.watches["acme/api#99"]; ok {
@@ -211,8 +217,8 @@ func TestWatchOfAClosedPRIsDropped(t *testing.T) {
 // Today there is no cap: every triggered watch with no live agent starts one.
 func TestWatchersStartAgentsWithoutACap(t *testing.T) {
 	root := t.TempDir()
-	mkdir(t, root, "api")
-	m, fb := newTestModel(t, config.Config{Root: root})
+	gitClone(t, root, "api")
+	m, fb := newTestModel(t, config.Config{Folders: folders(root)})
 	for n := 1; n <= 6; n++ {
 		p := minePR("api", n)
 		m.mine = append(m.mine, p)
@@ -292,4 +298,21 @@ func TestUrgentSortAndFilters(t *testing.T) {
 	if got := order(); got != "2" {
 		t.Fatalf("filter: %s", got)
 	}
+}
+
+// folders is one clone folder that opens agents in the clone.
+func folders(path string) []config.Folder {
+	return []config.Folder{{Path: path, StartIn: config.StartInClone}}
+}
+
+// gitClone makes a git clone of acme/<last part> at the joined path and returns it.
+func gitClone(t *testing.T, parts ...string) string {
+	t.Helper()
+	d := mkdir(t, parts...)
+	mkdir(t, d, ".git")
+	cfg := "[remote \"origin\"]\n\turl = https://github.com/acme/" + filepath.Base(d) + ".git\n"
+	if err := os.WriteFile(filepath.Join(d, ".git", "config"), []byte(cfg), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return d
 }

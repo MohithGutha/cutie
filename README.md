@@ -53,7 +53,7 @@ go build -o ~/.local/bin/cutie .
 
 ## Quick start
 
-1. Keep your clones in one folder, each named after its repo, either directly (`~/Development/api`) or one folder down (`~/Development/acme/api`). Point cutie at it with `CUTIE_ROOT` if it isn't `~/Development`.
+1. Keep your clones in a folder, directly (`~/Development/api`) or one folder down (`~/Development/acme/api`). `~/Development` works as is; for anything else, list your folders under `[[folders]]` in the [config file](#config-file), or set `CUTIE_ROOT` for a single one.
 2. Start herdr in one terminal and `cutie` in another, or run cutie inside a herdr pane.
 3. Press `enter` on a PR marked `needs work` or `to review`, or on an issue in the Issues tab.
 
@@ -74,16 +74,30 @@ cutie reads `config.toml` from its folder (`~/Library/Application Support/cutie/
 | Setting | Default | Meaning |
 |---|---|---|
 | `agent.kind` | `omp` | herdr agent kind to start: `omp`, `claude`, `codex`, … |
+| `agent.args` | none | Extra arguments on the agent's command line, e.g. `["--model", "sonnet"]`; a leading `~/` is your home |
 | `github.interval_seconds` | `60` | Seconds between GitHub refreshes (minimum 10) |
 | `watch.interval_minutes` | `30` | Minutes between watcher checks (minimum 1) |
 | `watch.guard_percent` | `85` | Pause watchers when the Claude 5 hour window passes this percentage |
 | `prompts.dir` | cutie's folder `/prompts` | Folder of prompt overrides; `~` is your home, a relative path is taken from the config file's folder |
+| `[[folders]]` | `~/Development` | Folders holding your clones, searched in order; see below |
+
+#### Folders
+
+Each `[[folders]]` entry is one folder of clones, with its own rules:
+
+| Key | Default | Meaning |
+|---|---|---|
+| `path` | required | The folder. cutie looks at the folder itself, its folders, and one level below those |
+| `start_in` | `"clone"` | `"clone"` opens the agent's tab in the repo's clone; `"folder"` opens it at `path`, for a workspace whose own settings live at its top |
+| `agent` | the top-level `[agent]` | `{ kind = "…", args = […] }` for this folder's repos; `args = []` means no arguments |
+
+A clone is found by its git remotes first (any remote, so a fork's clone serves the upstream repo too), and only then by a clone named after the repo that has no remotes at all. A plain folder that is not a git clone, or a same-named clone of someone else's repo, is never opened. List a folder inside another first: the first folder that holds the clone decides its rules.
 
 ### Environment
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `CUTIE_ROOT` | `~/Development` | Folder holding your clones, directly or one folder down, named after the repo |
+| `CUTIE_ROOT` | `~/Development` | One folder holding your clones; replaces `[[folders]]` |
 | `CUTIE_AGENT` | `omp` | herdr agent kind to start: `omp`, `claude`, `codex`, … |
 | `CUTIE_INTERVAL` | `60` | Seconds between GitHub refreshes (minimum 10) |
 | `CUTIE_WATCH_MINUTES` | `30` | Minutes between watcher checks |
@@ -105,7 +119,7 @@ To use your own, put a file with the same name in `~/Library/Application Support
 | `review-followup.md` | A watcher sees new commits on a PR you review |
 | `issue-start.md` | Starting an agent on an issue assigned to you |
 
-PR prompts are Go templates with `{{.URL}}`, `{{.Repo}}`, `{{.Number}}`, `{{.Branch}}`, `{{.Base}}`, `{{.Author}}` and `{{.HeadShort}}`; the issue prompt has `{{.URL}}`, `{{.Repo}}`, `{{.Number}}`, `{{.Title}}` and `{{.Author}}`. For example, to hand the work to your own subagent:
+PR prompts are Go templates with `{{.URL}}`, `{{.Repo}}`, `{{.Number}}`, `{{.Branch}}`, `{{.Base}}`, `{{.Author}}`, `{{.HeadShort}}` and `{{.Dir}}` (the clone's path); the issue prompt has `{{.URL}}`, `{{.Repo}}`, `{{.Number}}`, `{{.Title}}`, `{{.Author}}` and `{{.Dir}}`. For example, to hand the work to your own subagent:
 
 ```text
 Spawn an `orchestrator` task agent to address the review feedback on {{.URL}} (branch {{.Branch}}). Commit locally; do not push.
@@ -150,7 +164,7 @@ A PR is drawn as stacked when the same author's PR branch is its base. Shared br
 
 ### Agents
 
-For `owner/repo#N`, cutie uses the herdr workspace labelled `repo` (created in the repo's clone if missing), a tab labelled `fix #N`, `review #N` or `issue #N`, and an agent named `fix-repo-N`, `rev-repo-N` or `iss-repo-N`. The name ties the agent to the PR or issue, so cutie can show its state and jump back to it. The Issues tab lists open issues assigned to you; they come with the same cheap poll as the PR list.
+For `owner/repo#N`, cutie uses the herdr workspace labelled `repo` (created in the repo's clone if missing, or at its folder with `start_in = "folder"`), a tab labelled `fix #N`, `review #N` or `issue #N`, and an agent named `fix-repo-N`, `rev-repo-N` or `iss-repo-N`. The name ties the agent to the PR or issue, so cutie can show its state and jump back to it. The Issues tab lists open issues assigned to you; they come with the same cheap poll as the PR list.
 
 ### Watchers
 

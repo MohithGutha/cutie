@@ -96,7 +96,7 @@ func TestDefaultPromptsRender(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	start, err := ps.Start(pr)
+	start, err := ps.Start(pr, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,14 +107,14 @@ func TestDefaultPromptsRender(t *testing.T) {
 	}
 	rev := pr
 	rev.Mine = false
-	follow, err := ps.FollowUp(rev)
+	follow, err := ps.FollowUp(rev, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(follow, "head is now 0123456") || strings.Contains(follow, "0123456789") {
 		t.Errorf("review-followup should carry the 7-char head:\n%s", follow)
 	}
-	issue, err := ps.IssueStart(github.Issue{URL: "u", Repo: "acme/api", Number: 3, Title: "T", Author: "a"})
+	issue, err := ps.IssueStart(github.Issue{URL: "u", Repo: "acme/api", Number: 3, Title: "T", Author: "a"}, "")
 	if err != nil || !strings.Contains(issue, "acme/api #3: T") {
 		t.Errorf("issue-start: %v\n%s", err, issue)
 	}
@@ -129,12 +129,12 @@ func TestPromptOverrideReplacesOnlyThatPrompt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := ps.Start(pr); got != "custom acme/api#412 0123456" {
+	if got, _ := ps.Start(pr, ""); got != "custom acme/api#412 0123456" {
 		t.Fatalf("override = %q", got)
 	}
 	rev := pr
 	rev.Mine = false
-	if got, _ := ps.Start(rev); !strings.HasPrefix(got, "Review the pull request") {
+	if got, _ := ps.Start(rev, ""); !strings.HasPrefix(got, "Review the pull request") {
 		t.Fatalf("review-start should stay the default, got %q", got)
 	}
 }
@@ -152,7 +152,7 @@ func TestBadPromptOverridesFail(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ps.Start(pr); err == nil {
+	if _, err := ps.Start(pr, ""); err == nil {
 		t.Fatal("an unknown field should fail at render time")
 	}
 }

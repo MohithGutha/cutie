@@ -13,7 +13,7 @@ func TestOmpFailures(t *testing.T) {
 	if _, err := FetchLimits(); err == nil {
 		t.Fatal("limits: expected an error")
 	}
-	if _, err := FetchStats("/x"); err == nil {
+	if _, err := FetchStats([]string{"/x"}); err == nil {
 		t.Fatal("stats: expected an error")
 	}
 }

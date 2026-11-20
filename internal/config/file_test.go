@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -49,9 +50,9 @@ dir = "~/my-prompts"
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := Config{Root: filepath.Join(home, "Development"), Interval: 30 * time.Second, Guard: 0.70, WatchGap: 10 * time.Minute,
+	want := Config{Folders: []Folder{{Path: filepath.Join(home, "Development"), StartIn: StartInClone}}, Interval: 30 * time.Second, Guard: 0.70, WatchGap: 10 * time.Minute,
 		AgentKind: "claude", PromptsDir: filepath.Join(home, "my-prompts"), File: path}
-	if c != want {
+	if !reflect.DeepEqual(c, want) {
 		t.Fatalf("got  %+v\nwant %+v", c, want)
 	}
 }

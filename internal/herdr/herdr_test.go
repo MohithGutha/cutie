@@ -101,7 +101,7 @@ func TestStartAgentStartsThenPrompts(t *testing.T) {
 		testutil.Rule{Match: "agent start", Stdout: `{"result":{}}`},
 		testutil.Rule{Match: "agent prompt", Stdout: `{"result":{}}`},
 	)
-	if err := StartAgent("fix-api-1", "claude", "p1", "do it"); err != nil {
+	if err := StartAgent("fix-api-1", "claude", "p1", "do it", nil); err != nil {
 		t.Fatal(err)
 	}
 	want := [][]string{
@@ -119,7 +119,7 @@ func TestStartAgentWaitsWhenTheAgentAsksAQuestionFirst(t *testing.T) {
 		testutil.Rule{Match: "agent wait", Stdout: `{"result":{}}`},
 		testutil.Rule{Match: "agent prompt", Stdout: `{"result":{}}`},
 	)
-	if err := StartAgent("fix-api-1", "claude", "p1", "do it"); err != nil {
+	if err := StartAgent("fix-api-1", "claude", "p1", "do it", nil); err != nil {
 		t.Fatal(err)
 	}
 	if c := h.CallsWith("agent start"); len(c) != 1 {
@@ -149,5 +149,16 @@ func TestNotify(t *testing.T) {
 	}
 	if !reflect.DeepEqual(h.Calls()[0], []string{"notification", "show", "cutie", "--body", "body", "--sound", "request"}) {
 		t.Fatalf("calls = %q", h.Calls())
+	}
+}
+
+func TestStartAgentPassesArgsAfterADoubleDash(t *testing.T) {
+	h := testutil.NewFake(t, testutil.BinDir(t), "herdr", testutil.Rule{Stdout: `{"result":{}}`})
+	if err := StartAgent("a", "claude", "p1", "go", []string{"--model", "x y"}); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"agent", "start", "a", "--kind", "claude", "--pane", "p1", "--timeout", "60000", "--", "--model", "x y"}
+	if got := h.Calls()[0]; !reflect.DeepEqual(got, want) {
+		t.Fatalf("start = %q\nwant  %q", got, want)
 	}
 }

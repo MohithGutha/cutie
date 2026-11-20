@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/rohansharmasitoula/cutie/internal/agents"
+	"github.com/rohansharmasitoula/cutie/internal/config"
 	"github.com/rohansharmasitoula/cutie/internal/github"
 	"github.com/rohansharmasitoula/cutie/internal/herdr"
 )
@@ -135,5 +136,67 @@ func TestScrollKeepsTheCursorAndItsHeaderVisible(t *testing.T) {
 	m.offset, m.cursor = 10, 1 // row 1 sits under the header at row 0
 	if off := m.scroll(); off != 0 {
 		t.Fatalf("scrolling up shows the group header: offset %d", off)
+	}
+}
+
+func TestFolderRulesPickWhereAndHowAgentsStart(t *testing.T) {
+	work, side := t.TempDir(), t.TempDir()
+	gitClone(t, work, "api")
+	gitClone(t, side, "web")
+	m, fb := newTestModel(t, config.Config{
+		AgentKind: "omp", AgentArgs: []string{"--global"},
+		Folders: []config.Folder{
+			{Path: work, StartIn: config.StartInFolder, Agent: "claude", Args: []string{"--settings", "lean.json"}},
+			{Path: side, StartIn: config.StartInClone},
+		},
+	})
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "fix-start.md"), []byte("work in {{.Dir}}"), 0o644)
+	os.WriteFile(filepath.Join(dir, "issue-start.md"), []byte("issue in {{.Dir}}"), 0o644)
+	os.WriteFile(filepath.Join(dir, "fix-followup.md"), []byte("again in {{.Dir}}"), 0o644)
+	ps, err := agents.LoadPrompts(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.prompts = ps
+
+	api := minePR("api", 1)
+	m.startCmd(api, "x")()
+	web := minePR("web", 2)
+	web.Repo = "acme/web"
+	m.startCmd(web, "x")()
+	issue := github.Issue{Repo: "acme/web", RepoName: "web", Number: 3}
+	m.issues = []github.Issue{issue}
+	m.tab = tabIssues
+	m = cursorTo(t, m, isIssue(3))
+	_, cmd := m.activate()
+	cmd()
+
+	want := []startCall{
+		{ws: "api", tab: "fix #1", dir: work, agent: "fix-api-1", kind: "claude", prompt: "work in " + filepath.Join(work, "api"), args: []string{"--settings", "lean.json"}},
+		{ws: "web", tab: "fix #2", dir: filepath.Join(side, "web"), agent: "fix-web-2", kind: "omp", prompt: "work in " + filepath.Join(side, "web"), args: []string{"--global"}},
+		{ws: "web", tab: "issue #3", dir: filepath.Join(side, "web"), agent: "iss-web-3", kind: "omp", prompt: "issue in " + filepath.Join(side, "web"), args: []string{"--global"}},
+	}
+	if len(fb.starts) != 3 {
+		t.Fatalf("starts = %+v", fb.starts)
+	}
+	for i := range want {
+		if fmt.Sprintf("%+v", fb.starts[i]) != fmt.Sprintf("%+v", want[i]) {
+			t.Errorf("start %d:\n got  %+v\n want %+v", i, fb.starts[i], want[i])
+		}
+	}
+
+	m.byName = map[string]herdr.Agent{"fix-api-1": {Name: "fix-api-1", Status: "idle"}}
+	msg := m.followUpCmd(api, "fix-api-1", "x")()
+	if d, ok := msg.(dispatchMsg); !ok || d.err != nil || len(fb.texts) != 1 || fb.texts[0] != "again in "+filepath.Join(work, "api") {
+		t.Fatalf("follow-up: %+v", msg)
+	}
+}
+
+func TestAMissingCloneStopsTheStart(t *testing.T) {
+	m, fb := newTestModel(t, config.Config{Folders: folders(t.TempDir())})
+	msg := m.startCmd(minePR("api", 1), "x")().(dispatchMsg)
+	if msg.err == nil || !strings.Contains(msg.err.Error(), "no clone of acme/api") || len(fb.starts) != 0 {
+		t.Fatalf("msg %+v starts %+v", msg, fb.starts)
 	}
 }

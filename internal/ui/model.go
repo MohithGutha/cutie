@@ -5,13 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"github.com/rohansharmasitoula/cutie/internal/agents"
+	"github.com/rohansharmasitoula/cutie/internal/clones"
 	"github.com/rohansharmasitoula/cutie/internal/config"
 	"github.com/rohansharmasitoula/cutie/internal/github"
 	"github.com/rohansharmasitoula/cutie/internal/herdr"
 	"github.com/rohansharmasitoula/cutie/internal/omp"
 	"github.com/rohansharmasitoula/cutie/internal/state"
-	"os"
-	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -249,19 +248,13 @@ func (m *model) addEvents(evs ...Event) {
 	}
 }
 
-// repoDir finds a repo's clone: a folder named after the repo, directly in the root or
-// one folder down (e.g. ~/Development/acme/api), so clones grouped by org work as is.
-func (m model) repoDir(repo, repoName string) (string, error) {
+// cloneFor finds repo's clone and the configured folder it is in (see clones.Find).
+// Demo mode has no clones.
+func (m model) cloneFor(repo string) (string, config.Folder, error) {
 	if m.cfg.Demo {
-		return "", nil
+		return "", config.Folder{}, nil
 	}
-	nested, _ := filepath.Glob(filepath.Join(m.cfg.Root, "*", repoName))
-	for _, dir := range append([]string{filepath.Join(m.cfg.Root, repoName)}, nested...) {
-		if st, err := os.Stat(dir); err == nil && st.IsDir() {
-			return dir, nil
-		}
-	}
-	return "", fmt.Errorf("no clone of %s in %s or one folder below it (set CUTIE_ROOT to the folder holding your clones)", repo, m.cfg.Root)
+	return clones.Find(m.cfg.Folders, repo)
 }
 
 // ---- list items ----
@@ -530,19 +523,24 @@ func (m model) agentFor(p github.PR) (string, herdr.Agent, bool) {
 
 // startCmd finds or creates the PR's pane and starts an agent there with the start prompt.
 func (m model) startCmd(p github.PR, note string) tea.Cmd {
-	prompt, err := m.prompts.Start(p)
-	return m.startWorkCmd(prWork(p), prompt, err, note)
+	dir, folder, dirErr := m.cloneFor(p.Repo)
+	prompt, err := m.prompts.Start(p, dir)
+	return m.startWorkCmd(prWork(p), dir, folder, prompt, errors.Join(dirErr, err), note)
 }
 
 // startWorkCmd finds or creates w's pane in its repo workspace and starts an agent
-// there with prompt.
-func (m model) startWorkCmd(w work, prompt string, promptErr error, note string) tea.Cmd {
-	dir, dirErr := m.repoDir(w.repo, w.repoName)
-	kind, be := m.cfg.AgentKind, m.be
+// there with prompt. The pane opens in the clone at dir, or at the folder's top when
+// the folder says start_in = "folder"; the folder also picks the agent and its arguments.
+func (m model) startWorkCmd(w work, dir string, folder config.Folder, prompt string, err error, note string) tea.Cmd {
+	at := dir
+	if folder.StartIn == config.StartInFolder {
+		at = folder.Path
+	}
+	kind, args := m.cfg.AgentFor(folder)
+	be := m.be
 	return func() tea.Msg {
-		err := errors.Join(dirErr, promptErr)
 		if err == nil {
-			err = be.Start(w.repoName, w.tab, dir, w.agent, kind, prompt)
+			err = be.Start(w.repoName, w.tab, at, w.agent, kind, prompt, args)
 		}
 		return dispatchMsg{key: w.key, note: note, err: err}
 	}
@@ -550,7 +548,8 @@ func (m model) startWorkCmd(w work, prompt string, promptErr error, note string)
 
 // followUpCmd sends the PR's live agent the follow-up prompt.
 func (m model) followUpCmd(p github.PR, name, note string) tea.Cmd {
-	prompt, err := m.prompts.FollowUp(p)
+	dir, _, _ := m.cloneFor(p.Repo) // a missing clone only leaves {{.Dir}} empty
+	prompt, err := m.prompts.FollowUp(p, dir)
 	if err != nil {
 		return func() tea.Msg { return dispatchMsg{key: p.Key(), err: err} }
 	}
@@ -676,8 +675,9 @@ func (m model) activate() (model, tea.Cmd) {
 	}
 	var cmd tea.Cmd
 	if it.issue != nil {
-		prompt, err := m.prompts.IssueStart(*it.issue)
-		cmd = m.startWorkCmd(w, prompt, err, "started "+w.agent)
+		dir, folder, dirErr := m.cloneFor(it.issue.Repo)
+		prompt, err := m.prompts.IssueStart(*it.issue, dir)
+		cmd = m.startWorkCmd(w, dir, folder, prompt, errors.Join(dirErr, err), "started "+w.agent)
 	} else {
 		p := *it.pr
 		if !p.Status.Actionable() {

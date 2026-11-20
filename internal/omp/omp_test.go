@@ -45,7 +45,7 @@ func TestFetchStats(t *testing.T) {
  "byModel":[{"model":"claude-sonnet-4","totalCost":2},{"model":"claude-opus-4","totalCost":40},{"model":"gpt-x","totalCost":6.2}],
  "byFolder":[{"folder":"-Development-web","totalCost":10},{"folder":"-Development","totalCost":5},{"folder":"-Development-api","totalCost":30},{"folder":"-elsewhere-x","totalCost":3.2}]}`})
 
-	s, err := FetchStats(root)
+	s, err := FetchStats([]string{root})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,5 +115,27 @@ func TestCostMeterWithoutSubagentFolder(t *testing.T) {
 	appendLine(t, session, `{"type":"model_usage","usage":{"cost":{"total":0.5}}}`+"\n")
 	if c, err := NewCostMeter().SessionCost(session); err != nil || c != 0.5 {
 		t.Fatalf("cost %v err %v", c, err)
+	}
+}
+
+func TestFolderNamesUseTheClosestRoot(t *testing.T) {
+	home := testutil.Isolate(t)
+	roots := []string{filepath.Join(home, "code"), filepath.Join(home, "code", "work"), filepath.Join(home, "notes")}
+	cases := map[string]string{
+		"-code-tool":     "tool", // under ~/code
+		"-code-work-api": "api",  // the longer root ~/code/work wins
+		"-code-work":     "work", // a root itself is named by its last element
+		"-code":          "code",
+		"-codex-x":       "codex-x", // a name that merely starts like a root is not under it
+		"-elsewhere":     "elsewhere",
+	}
+	for folder, want := range cases {
+		if got := folderName(folder, roots); got != want {
+			t.Errorf("folderName(%q) = %q, want %q", folder, got, want)
+		}
+	}
+	reversed := []string{roots[2], roots[1], roots[0]} // the order of the folders does not matter
+	if got := folderName("-code-work-api", reversed); got != "api" {
+		t.Errorf("longest root, any order: %q", got)
 	}
 }
