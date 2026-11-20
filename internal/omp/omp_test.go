@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/rohansharmasitoula/cutie/internal/testutil"
+	"github.com/rohansharmasitoula/cutie/internal/usage"
 )
 
 const usageJSON = `Fetching…
@@ -55,10 +56,10 @@ func TestFetchStats(t *testing.T) {
 	if len(s.HourlyTokens) != 3 || s.HourlyTokens[0] != 10 || s.HourlyTokens[2] != 30 {
 		t.Fatalf("hourly tokens must be oldest first: %v", s.HourlyTokens)
 	}
-	if s.Models[0] != (Share{"opus-4", 40}) || s.Models[1] != (Share{"gpt-x", 6.2}) || s.Models[2] != (Share{"sonnet-4", 2}) {
+	if s.Models[0] != (usage.Share{Name: "opus-4", Cost: 40}) || s.Models[1] != (usage.Share{Name: "gpt-x", Cost: 6.2}) || s.Models[2] != (usage.Share{Name: "sonnet-4", Cost: 2}) {
 		t.Fatalf("models (by cost, claude- trimmed): %+v", s.Models)
 	}
-	want := []Share{{"api", 30}, {"web", 10}, {"Development", 5}, {"elsewhere-x", 3.2}}
+	want := []usage.Share{{Name: "api", Cost: 30}, {Name: "web", Cost: 10}, {Name: "Development", Cost: 5}, {Name: "elsewhere-x", Cost: 3.2}}
 	for i, w := range want {
 		if s.Folders[i] != w {
 			t.Fatalf("folders = %+v, want %+v", s.Folders, want)

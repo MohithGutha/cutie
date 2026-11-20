@@ -28,6 +28,17 @@ interval_minutes = 30
 # Pause watchers when the 5 hour Claude window passes this percentage, 1–100. (CUTIE_GUARD)
 guard_percent = 85
 
+[usage]
+# Where the 5 hour and 7 day bars come from: "omp" or "none".
+limits = "omp"
+# Where the 24h panel and each agent's usage come from: "omp" (dollars, omp sessions),
+# "claude-code" (tokens from Claude Code's own logs) or "none".
+spend = "claude-code"
+
+[agents]
+# Watchers start no new agent while this many of cutie's agents run; 0 means no cap.
+max_running = 4
+
 [prompts]
 # Folder whose fix-start.md, review-start.md, … replace the built-in prompts.
 # "~" is your home folder; a relative path is taken from this file's folder.

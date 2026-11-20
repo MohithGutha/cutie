@@ -11,6 +11,7 @@ import (
 	"github.com/rohansharmasitoula/cutie/internal/herdr"
 	"github.com/rohansharmasitoula/cutie/internal/omp"
 	"github.com/rohansharmasitoula/cutie/internal/state"
+	"github.com/rohansharmasitoula/cutie/internal/usage"
 	"sort"
 	"strings"
 	"time"
@@ -46,7 +47,7 @@ type limitsMsg struct {
 	err    error
 }
 type statsMsg struct {
-	stats omp.Stats
+	stats usage.Stats
 	err   error
 }
 type ghTickMsg struct{}
@@ -93,7 +94,7 @@ type model struct {
 	agents  []herdr.Agent
 	byName  map[string]herdr.Agent
 	limits  []omp.Limit
-	stats   *omp.Stats
+	stats   *usage.Stats
 	watches state.Watches
 	// inflight marks PR and issue keys with an agent start or prompt running.
 	inflight map[string]bool
@@ -214,9 +215,10 @@ func (m model) tailCmd() tea.Cmd {
 	}
 }
 
-// fetchLimits and fetchStats return nil without omp; tea.Batch skips nil commands.
+// fetchLimits and fetchStats return nil when their source is off or missing; tea.Batch
+// skips nil commands.
 func (m model) fetchLimits() tea.Cmd {
-	if !m.cfg.HasOmp {
+	if m.cfg.Limits != config.LimitsOmp || !m.cfg.HasOmp {
 		return nil
 	}
 	be := m.be
@@ -227,7 +229,7 @@ func (m model) fetchLimits() tea.Cmd {
 }
 
 func (m model) fetchStats() tea.Cmd {
-	if !m.cfg.HasOmp {
+	if m.cfg.Spend == config.SpendNone || m.cfg.Spend == config.SpendOmp && !m.cfg.HasOmp {
 		return nil
 	}
 	be := m.be
@@ -615,7 +617,8 @@ func (m *model) runWatchers() []tea.Cmd {
 	var cmds []tea.Cmd
 	open := map[string]bool{}
 	changed := false
-	checked, quiet, waiting, held := 0, 0, 0, 0
+	checked, quiet, waiting, held, capped := 0, 0, 0, 0, 0
+	running := m.ownAgents()
 	for _, p := range m.allPRs() {
 		open[p.Key()] = true
 		baseline, watched := m.watches[p.Key()]
@@ -638,7 +641,11 @@ func (m *model) runWatchers() []tea.Cmd {
 			continue
 		case live:
 			cmds = append(cmds, m.followUpCmd(p, name, "watcher woke "+name))
+		case m.cfg.MaxAgents > 0 && running >= m.cfg.MaxAgents:
+			capped++ // keeps its baseline: started on a later run, once an agent has closed
+			continue
 		default:
+			running++
 			cmds = append(cmds, m.startCmd(p, "watcher started "+name))
 		}
 		m.addEvents(Event{time.Now(), EventInfo, "watcher → " + name + " for " + ref(p)})
@@ -652,7 +659,7 @@ func (m *model) runWatchers() []tea.Cmd {
 	// Every run leaves a line, so a check that finds nothing is visible too.
 	if checked > 0 {
 		parts := []string{fmt.Sprintf("watchers checked %d PR(s)", checked)}
-		if fired := checked - quiet - waiting - held; fired > 0 {
+		if fired := checked - quiet - waiting - held - capped; fired > 0 {
 			parts = append(parts, fmt.Sprintf("%d woken", fired))
 		}
 		if quiet > 0 {
@@ -663,6 +670,9 @@ func (m *model) runWatchers() []tea.Cmd {
 		}
 		if held > 0 {
 			parts = append(parts, fmt.Sprintf("%d held by the spending guard", held))
+		}
+		if capped > 0 {
+			parts = append(parts, fmt.Sprintf("%d waiting: %d agents already running (agents.max_running)", capped, m.cfg.MaxAgents))
 		}
 		m.addEvents(Event{time.Now(), EventInfo, strings.Join(parts, " · ")})
 	}
@@ -676,6 +686,28 @@ func (m *model) runWatchers() []tea.Cmd {
 		m.save("watches", m.watches.Save, "")
 	}
 	return cmds
+}
+
+// ownAgents counts the agents cutie runs: live agents with cutie's names, and starts
+// still on their way. Agents you opened yourself do not count against the cap.
+func (m model) ownAgents() int {
+	n := 0
+	for name := range m.byName {
+		if strings.HasPrefix(name, "fix-") || strings.HasPrefix(name, "rev-") || strings.HasPrefix(name, "iss-") {
+			n++
+		}
+	}
+	for _, p := range m.allPRs() {
+		if _, live := m.byName[agents.Name(p)]; m.inflight[p.Key()] && !live {
+			n++
+		}
+	}
+	for _, i := range m.issues {
+		if _, live := m.byName[agents.IssueName(i)]; m.inflight[i.Key()] && !live {
+			n++
+		}
+	}
+	return n
 }
 
 func (m model) activate() (model, tea.Cmd) {

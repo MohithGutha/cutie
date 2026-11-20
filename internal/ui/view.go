@@ -2,8 +2,10 @@ package ui
 
 import (
 	"fmt"
+	"github.com/rohansharmasitoula/cutie/internal/config"
 	"github.com/rohansharmasitoula/cutie/internal/github"
 	"github.com/rohansharmasitoula/cutie/internal/herdr"
+	"github.com/rohansharmasitoula/cutie/internal/usage"
 	"github.com/rohansharmasitoula/cutie/internal/utils"
 	"sort"
 	"strings"
@@ -262,7 +264,7 @@ func (m model) headerBar() string {
 		parts = append(parts, fmt.Sprintf("%s %s %s %s", l.Window, bar(l.Used, 10), fg(usageColor(l.Used), fmt.Sprintf("%.0f%%", l.Used*100)), dim.Render("↺"+utils.Until(l.ResetsAt))))
 	}
 	if m.stats != nil {
-		parts = append(parts, "24h "+bold.Render(utils.Money(m.stats.Cost)))
+		parts = append(parts, "24h "+bold.Render(amount(m.stats.Cost, m.stats.Tokens)))
 	}
 	counts := map[string]int{}
 	for _, a := range m.agents {
@@ -427,7 +429,7 @@ func (m model) renderItem(it item, selected bool, w int) string {
 func (m model) agentCell(wk work) []string {
 	if a, ok := m.byName[wk.agent]; ok {
 		cell := "● " + a.Status
-		if c := utils.Money(a.Cost); c != "" {
+		if c := agentUsage(a); c != "" {
 			cell += " " + c
 		}
 		return []string{fg(agentColor[a.Status], cell)}
@@ -586,7 +588,7 @@ func (m model) detail(w int) (string, []string) {
 func (m model) agentLines(wk work, what string) []string {
 	if a, ok := m.byName[wk.agent]; ok {
 		head := bold.Render("Agent ") + wk.agent + " " + fg(agentColor[a.Status], "● "+a.Status)
-		if c := utils.Money(a.Cost); c != "" {
+		if c := agentUsage(a); c != "" {
 			head += dim.Render(" · ") + c
 		}
 		l := []string{head}
@@ -631,14 +633,14 @@ func (m model) issueDetail(i github.Issue, w int) (string, []string) {
 
 func (m model) repoSummary(repo string) []string {
 	counts := map[github.Status]int{}
-	var cost float64
+	var used total
 	for _, p := range m.visiblePRs() {
 		if p.Repo != repo {
 			continue
 		}
 		counts[p.Status]++
-		if _, a, ok := m.agentFor(p); ok && a.Cost > 0 {
-			cost += a.Cost
+		if _, a, ok := m.agentFor(p); ok {
+			used.add(a)
 		}
 	}
 	var l []string
@@ -647,8 +649,8 @@ func (m model) repoSummary(repo string) []string {
 			l = append(l, fmt.Sprintf("%s %d", utils.Fit(fg(statusColor[s], s.Label()), 12), counts[s]))
 		}
 	}
-	if cost > 0 {
-		l = append(l, "", "agents on this repo's PRs: "+utils.Money(cost))
+	if !used.zero() {
+		l = append(l, "", "agents on this repo's PRs: "+used.String())
 	}
 	return append(l, "", dim.Render("space folds the group"))
 }
@@ -705,31 +707,78 @@ func (m model) agentsBody(w int) []string {
 		return []string{dim.Render("no agents running")}
 	}
 	var l []string
-	total := 0.0
+	var used total
 	for _, a := range as {
-		if a.Cost > 0 {
-			total += a.Cost
-		}
+		used.add(a)
 		label := a.Label()
 		if a.Name == "" {
 			label = dim.Render(label)
 		}
-		l = append(l, utils.Spread(fg(agentColor[a.Status], "●")+" "+label, dim.Render(utils.Money(a.Cost)), w))
+		l = append(l, utils.Spread(fg(agentColor[a.Status], "●")+" "+label, dim.Render(agentUsage(a)), w))
 	}
-	return append([]string{utils.Spread(dim.Render("blocked first"), dim.Render("total "+utils.Money(total)), w)}, l...)
+	return append([]string{utils.Spread(dim.Render("blocked first"), dim.Render("total "+used.String()), w)}, l...)
+}
+
+// amount is dollars when known (cost ≥ 0), else tokens.
+func amount(cost float64, tokens int64) string {
+	if cost >= 0 {
+		return utils.Money(cost)
+	}
+	return utils.Tokens(tokens) + " tok"
+}
+
+// agentUsage is what an agent has used, in dollars or tokens; "" when unknown.
+func agentUsage(a herdr.Agent) string {
+	switch {
+	case a.Cost >= 0:
+		return utils.Money(a.Cost)
+	case a.Tokens >= 0:
+		return utils.Tokens(a.Tokens) + " tok"
+	}
+	return ""
+}
+
+// total adds up agents' usage, keeping dollars and tokens apart: agents of one kind
+// report dollars (omp) and of another tokens (Claude Code), and they do not convert.
+type total struct {
+	cost   float64
+	tokens int64
+}
+
+func (t *total) add(a herdr.Agent) {
+	t.cost += max(a.Cost, 0)
+	t.tokens += max(a.Tokens, 0)
+}
+
+func (t total) zero() bool { return t.cost == 0 && t.tokens == 0 }
+
+// String is "$3.20", "1.2M tok" or both; "$0.00" when nothing is known.
+func (t total) String() string {
+	if t.tokens == 0 {
+		return utils.Money(t.cost)
+	}
+	if t.cost == 0 {
+		return utils.Tokens(t.tokens) + " tok"
+	}
+	return utils.Money(t.cost) + " · " + utils.Tokens(t.tokens) + " tok"
 }
 
 func (m model) tokensBody(w int) []string {
-	if !m.cfg.HasOmp {
-		return []string{dim.Render("Claude usage and agent costs come from omp,"), dim.Render("which is not installed.")}
-	}
 	var l []string
+	switch {
+	case m.cfg.Limits == config.LimitsNone:
+	case !m.cfg.HasOmp:
+		l = append(l, dim.Render("plan limits come from omp, which is not installed"))
+	case len(m.limits) == 0:
+		l = append(l, dim.Render("plan limits loading…"))
+	}
 	bw := max(w-20, 6)
 	for _, lim := range m.limits {
 		l = append(l, fmt.Sprintf("%-3s%s %s %s", lim.Window, bar(lim.Used, bw), fg(usageColor(lim.Used), fmt.Sprintf("%3.0f%%", lim.Used*100)), dim.Render("↺"+utils.Until(lim.ResetsAt))))
 	}
-	if len(m.limits) == 0 {
-		l = append(l, dim.Render("plan limits loading…"))
+	cap := ""
+	if m.cfg.MaxAgents > 0 {
+		cap = fmt.Sprintf(" · at most %d agents", m.cfg.MaxAgents)
 	}
 	if m.paused {
 		l = append(l, bad.Render(fmt.Sprintf("⏸ watchers paused (5h ≥ %.0f%%)", m.cfg.Guard*100)))
@@ -738,19 +787,34 @@ func (m model) tokensBody(w int) []string {
 		if !m.watchedAt.IsZero() {
 			next = "next check in " + utils.Duration(time.Until(m.watchedAt.Add(m.cfg.WatchGap)))
 		}
-		l = append(l, dim.Render(fmt.Sprintf("watchers: %s · pause at 5h ≥ %.0f%%", next, m.cfg.Guard*100)))
+		l = append(l, dim.Render(fmt.Sprintf("watchers: %s · pause at 5h ≥ %.0f%%%s", next, m.cfg.Guard*100, cap)))
 	}
+
 	s := m.stats
-	if s == nil {
-		return append(l, "", dim.Render("omp stats loading…"))
+	switch {
+	case m.cfg.Spend == config.SpendNone:
+		return l
+	case m.cfg.Spend == config.SpendOmp && !m.cfg.HasOmp:
+		return append(l, "", dim.Render("usage comes from omp, which is not installed"))
+	case s == nil:
+		return append(l, "", dim.Render("usage loading…"))
 	}
-	l = append(l, "", bold.Render(utils.Money(s.Cost))+dim.Render(" · "+utils.Tokens(s.Tokens)+" tokens"))
+	if s.Priced() {
+		l = append(l, "", bold.Render(utils.Money(s.Cost))+dim.Render(" · "+utils.Tokens(s.Tokens)+" tokens"))
+	} else {
+		l = append(l, "", bold.Render(utils.Tokens(s.Tokens))+dim.Render(" tokens"))
+	}
 	l = append(l, sparkline(s.HourlyTokens, w))
 	l = append(l, utils.Spread(dim.Render("-24h"), dim.Render("now"), min(w, len(s.HourlyTokens))))
-	if s.Cost > 0 {
+	// Shares are compared in dollars when the source has prices, else in tokens.
+	part := func(sh usage.Share) float64 { return float64(sh.Tokens) / float64(max(s.Tokens, 1)) }
+	if s.Priced() {
+		part = func(sh usage.Share) float64 { return sh.Cost / s.Cost }
+	}
+	if s.Cost > 0 || !s.Priced() && s.Tokens > 0 {
 		var ms []string
 		for _, sh := range s.Models {
-			if pct := sh.Cost / s.Cost * 100; pct >= 1 {
+			if pct := part(sh) * 100; pct >= 1 {
 				ms = append(ms, fmt.Sprintf("%s %.0f%%", strings.SplitN(sh.Name, "-", 2)[0], pct))
 			}
 		}
@@ -760,7 +824,7 @@ func (m model) tokensBody(w int) []string {
 		if i == 3 {
 			break
 		}
-		l = append(l, utils.Spread(dim.Render(f.Name), utils.Money(f.Cost), w))
+		l = append(l, utils.Spread(dim.Render(f.Name), amount(f.Cost, f.Tokens), w))
 	}
 	return l
 }

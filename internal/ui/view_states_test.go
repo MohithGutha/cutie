@@ -9,6 +9,7 @@ import (
 	"github.com/rohansharmasitoula/cutie/internal/github"
 	"github.com/rohansharmasitoula/cutie/internal/herdr"
 	"github.com/rohansharmasitoula/cutie/internal/omp"
+	"github.com/rohansharmasitoula/cutie/internal/usage"
 )
 
 func screen(m model) string { return ansi.Strip(m.View()) }
@@ -171,13 +172,13 @@ func TestSidePanels(t *testing.T) {
 	m.cfg.HasOmp = false
 	mustHave(t, "claude", lines(m.tokensBody(40)), "which is not installed")
 	m.cfg.HasOmp = true
-	mustHave(t, "claude", lines(m.tokensBody(40)), "plan limits loading…", "next check soon", "omp stats loading…")
+	mustHave(t, "claude", lines(m.tokensBody(40)), "plan limits loading…", "next check soon", "usage loading…")
 
 	m.limits = []omp.Limit{{Window: "5h", Used: 0.9, ResetsAt: time.Now().Add(time.Hour)}}
 	m.paused = true
-	m.stats = &omp.Stats{Cost: 10, Tokens: 5000, HourlyTokens: make([]int64, 60),
-		Models:  []omp.Share{{Name: "opus-4", Cost: 9.95}, {Name: "haiku-4", Cost: 0.05}},
-		Folders: []omp.Share{{Name: "a", Cost: 4}, {Name: "b", Cost: 3}, {Name: "c", Cost: 2}, {Name: "d", Cost: 1}}}
+	m.stats = &usage.Stats{Cost: 10, Tokens: 5000, HourlyTokens: make([]int64, 60),
+		Models:  []usage.Share{{Name: "opus-4", Cost: 9.95}, {Name: "haiku-4", Cost: 0.05}},
+		Folders: []usage.Share{{Name: "a", Cost: 4}, {Name: "b", Cost: 3}, {Name: "c", Cost: 2}, {Name: "d", Cost: 1}}}
 	body := lines(m.tokensBody(40))
 	mustHave(t, "claude", body, "90%", "⏸ watchers paused (5h ≥ 85%)", "$10.00 · 5K tokens", "opus 99%")
 	if strings.Contains(body, "haiku") || strings.Contains(body, "$1.00") || !strings.Contains(body, "$2.00") {
@@ -185,7 +186,7 @@ func TestSidePanels(t *testing.T) {
 	}
 	m.paused, m.watchedAt = false, time.Now()
 	mustHave(t, "claude", lines(m.tokensBody(40)), "next check in 29m")
-	m.stats = &omp.Stats{}
+	m.stats = &usage.Stats{}
 	if strings.Contains(lines(m.tokensBody(40)), "opus") {
 		t.Fatal("no cost, no model split")
 	}

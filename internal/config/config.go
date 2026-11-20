@@ -29,6 +29,9 @@ type Config struct {
 	WatchGap   time.Duration // minimum time between watcher runs
 	AgentKind  string        // herdr agent kind started for PRs: omp, claude, codex, …
 	PromptsDir string        // folder whose prompt files replace the built-in ones
+	Limits     string        // where the 5 hour and 7 day bars come from: LimitsOmp or LimitsNone
+	Spend      string        // where 24h usage and agent usage come from: SpendOmp, SpendClaudeCode or SpendNone
+	MaxAgents  int           // watchers start no agent while cutie's own agents number this many; 0: no cap
 	File       string        // the config file that was read; "" when there was none
 	HasOmp     bool          // omp is installed, so Claude usage and costs can be shown
 	Demo       bool          // CUTIE_DEMO=1: made-up data, no GitHub, herdr or omp calls
@@ -45,6 +48,13 @@ type Folder struct {
 const (
 	StartInClone  = "clone"
 	StartInFolder = "folder"
+
+	LimitsOmp  = "omp"
+	LimitsNone = "none"
+
+	SpendOmp        = "omp"         // omp's stats and session files: dollars, omp agents only
+	SpendClaudeCode = "claude-code" // Claude Code's own logs: tokens, Claude agents
+	SpendNone       = "none"
 )
 
 // AgentFor is the agent kind and arguments used for repos found in f.
@@ -83,6 +93,13 @@ type fileSettings struct {
 	Prompts struct {
 		Dir *string `toml:"dir"`
 	} `toml:"prompts"`
+	Usage struct {
+		Limits *string `toml:"limits"`
+		Spend  *string `toml:"spend"`
+	} `toml:"usage"`
+	Agents struct {
+		MaxRunning *int `toml:"max_running"`
+	} `toml:"agents"`
 	Folders []struct {
 		Path    *string       `toml:"path"`
 		StartIn *string       `toml:"start_in"`
@@ -128,6 +145,9 @@ func Load() (Config, error) {
 		WatchGap:   30 * time.Minute,
 		AgentKind:  "omp",
 		PromptsDir: filepath.Join(state.Dir(), "prompts"),
+		Limits:     LimitsOmp,
+		Spend:      SpendOmp,
+		MaxAgents:  4,
 	}
 	if err := c.loadFile(); err != nil {
 		return c, err
@@ -230,6 +250,24 @@ func (c *Config) loadFile() error {
 			return fmt.Errorf("%s: prompts.dir: %w", path, err)
 		}
 		c.PromptsDir = dir
+	}
+	if v := f.Usage.Limits; v != nil {
+		if *v != LimitsOmp && *v != LimitsNone {
+			return bad("usage.limits", `"omp" or "none"`, fmt.Sprintf("%q", *v))
+		}
+		c.Limits = *v
+	}
+	if v := f.Usage.Spend; v != nil {
+		if *v != SpendOmp && *v != SpendClaudeCode && *v != SpendNone {
+			return bad("usage.spend", `"omp", "claude-code" or "none"`, fmt.Sprintf("%q", *v))
+		}
+		c.Spend = *v
+	}
+	if v := f.Agents.MaxRunning; v != nil {
+		if *v < 0 {
+			return bad("agents.max_running", "0 (no cap) or more", *v)
+		}
+		c.MaxAgents = *v
 	}
 	for i, fs := range f.Folders {
 		key := fmt.Sprintf("folders[%d]", i+1)

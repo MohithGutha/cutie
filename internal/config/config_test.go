@@ -29,7 +29,7 @@ func TestDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := Config{Folders: []Folder{{Path: filepath.Join(home, "Development"), StartIn: StartInClone}}, Interval: 60 * time.Second, Guard: 0.85,
-		WatchGap: 30 * time.Minute, AgentKind: "omp", PromptsDir: filepath.Join(state.Dir(), "prompts"), HasOmp: false, Demo: false}
+		WatchGap: 30 * time.Minute, AgentKind: "omp", PromptsDir: filepath.Join(state.Dir(), "prompts"), Limits: LimitsOmp, Spend: SpendOmp, MaxAgents: 4, HasOmp: false, Demo: false}
 	if !reflect.DeepEqual(c, want) {
 		t.Fatalf("got  %+v\nwant %+v", c, want)
 	}
@@ -59,7 +59,7 @@ func TestEnvOverrides(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := Config{Folders: []Folder{{Path: "/src", StartIn: StartInClone}}, Interval: 15 * time.Second, Guard: 0.70, WatchGap: 5 * time.Minute, AgentKind: "claude",
-		PromptsDir: filepath.Join(state.Dir(), "prompts")}
+		PromptsDir: filepath.Join(state.Dir(), "prompts"), Limits: LimitsOmp, Spend: SpendOmp, MaxAgents: 4}
 	if !reflect.DeepEqual(c, want) {
 		t.Fatalf("got  %+v\nwant %+v", c, want)
 	}

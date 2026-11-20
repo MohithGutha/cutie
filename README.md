@@ -22,7 +22,7 @@ cutie lists your open PRs and the PRs waiting for your review, tells you which o
 | ⚡ **An agent in one keystroke** | Press `enter` on a PR or an issue: cutie opens the repo in herdr, starts a coding agent in its own tab and hands it the work. Press it again to jump there. |
 | 👀 **See every agent at work** | Each agent's status, cost and latest output, right beside the PR's checks, reviewers and open threads. |
 | 🔔 **Watchers** | Watch a PR and its agent wakes up by itself when reviewers reply to yours, or when the author pushes to one you're reviewing. |
-| 💸 **Claude usage, always visible** | Your 5 hour and 7 day limits with reset timers, 24h spend, tokens per hour and model split. Watchers pause before you run out. |
+| 💸 **Claude usage, always visible** | Your 5 hour and 7 day limits with reset timers, and the last 24 hours by hour, model and folder: dollars from omp, or tokens from Claude Code's own logs. Watchers pause before you run out. |
 | 🪶 **Light on GitHub** | One tiny query a minute; full details only for PRs that changed, so your API budget lasts. |
 | 🖱️ **Mouse or keyboard** | Click rows, drag borders to resize panels, filter, sort and fold repos. |
 
@@ -33,7 +33,7 @@ cutie lists your open PRs and the PRs waiting for your review, tells you which o
 | [`gh`](https://cli.github.com), logged in | Reads your PRs | ✅ |
 | [herdr](https://herdr.dev), server running | Workspaces, panes and agents | ✅ |
 | A coding agent herdr supports (`omp`, `claude`, `codex`, …) | Works on the PRs | ✅ |
-| [`omp`](https://github.com/can1357/oh-my-pi) | Claude usage panel and agent costs | Optional |
+| [`omp`](https://github.com/can1357/oh-my-pi) | Claude plan limits; usage and agent costs for omp sessions | Optional |
 
 macOS and Linux. Go 1.24+ to build.
 
@@ -83,6 +83,9 @@ cutie reads `config.toml` from its folder (`~/Library/Application Support/cutie/
 | `watch.guard_percent` | `85` | Pause watchers when the Claude 5 hour window passes this percentage |
 | `prompts.dir` | cutie's folder `/prompts` | Folder of prompt overrides; `~` is your home, a relative path is taken from the config file's folder |
 | `[[folders]]` | `~/Development` | Folders holding your clones, searched in order; see below |
+| `usage.limits` | `"omp"` | Where the 5 hour and 7 day bars come from: `"omp"` or `"none"` |
+| `usage.spend` | `"omp"` | Where the 24h panel and each agent's usage come from: `"omp"` (dollars, for omp sessions), `"claude-code"` (tokens, read from Claude Code's logs in `~/.claude/projects` or `$CLAUDE_CONFIG_DIR/projects`) or `"none"` |
+| `agents.max_running` | `4` | Watchers start no new agent while this many of cutie's agents are running; `0` means no cap. Agents you opened yourself don't count |
 
 #### Folders
 
@@ -171,7 +174,7 @@ For `owner/repo#N`, cutie uses the herdr workspace labelled `owner/repo` (create
 
 ### Watchers
 
-`w` remembers the PR's current state. Every `CUTIE_WATCH_MINUTES`, a watched PR with newer activity gets its agent woken with the follow-up prompt, or a new agent started. A watcher waits while its agent is working or waiting for you, and all watchers pause above `CUTIE_GUARD`. Watches end when the PR is merged or closed, and only run while cutie is open. The Activity panel logs every check.
+`w` remembers the PR's current state. Every `CUTIE_WATCH_MINUTES`, a watched PR with newer activity gets its agent woken with the follow-up prompt, or a new agent started. A watcher waits while its agent is working or waiting for you, and all watchers pause above `CUTIE_GUARD`. Watches end when the PR is merged or closed, and only run while cutie is open. The Activity panel logs every check. When `agents.max_running` of cutie's agents are already running, a watcher that would start one more waits for the next check instead, so a burst of review feedback can't open a session per PR.
 
 herdr notifications fire when an agent starts waiting for you and when a watched PR of yours gets new feedback.
 

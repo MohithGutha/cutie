@@ -162,3 +162,18 @@ func TestStartAgentPassesArgsAfterADoubleDash(t *testing.T) {
 		t.Fatalf("start = %q\nwant  %q", got, want)
 	}
 }
+
+func TestSessionIDAndUnknownTokens(t *testing.T) {
+	testutil.NewFake(t, testutil.BinDir(t), "herdr", testutil.Rule{Match: "agent list", Stdout: agentList})
+	t.Setenv("HERDR_PANE_ID", "me")
+	got, err := ListAgents()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got[0].SessionID() != "abc" || got[1].SessionID() != "" || got[0].Tokens != -1 || got[1].Tokens != -1 {
+		t.Fatalf("session ids %q %q, tokens %d %d", got[0].SessionID(), got[1].SessionID(), got[0].Tokens, got[1].Tokens)
+	}
+	if (Agent{}).SessionID() != "" {
+		t.Fatal("no session, no id")
+	}
+}

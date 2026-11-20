@@ -23,7 +23,8 @@ type Agent struct {
 		Kind  string `json:"kind"`
 		Value string `json:"value"`
 	} `json:"agent_session"`
-	Cost float64 `json:"-"` // filled from the session files, -1 when unknown
+	Cost   float64 `json:"-"` // dollars, from omp's session files; -1 when unknown
+	Tokens int64   `json:"-"` // tokens, from Claude Code's logs; -1 when unknown
 }
 
 // Label names the agent for display: its herdr name, else its terminal title's text.
@@ -36,6 +37,14 @@ func (a Agent) Label() string {
 		return a.Title[i:]
 	}
 	return a.Kind + " " + a.PaneID
+}
+
+// SessionID is the agent's session id (Claude Code reports one), when herdr knows it.
+func (a Agent) SessionID() string {
+	if a.Session != nil && a.Session.Kind == "id" {
+		return a.Session.Value
+	}
+	return ""
 }
 
 // SessionPath is the omp session file, when herdr knows it.
@@ -85,7 +94,7 @@ func herdr(out any, args ...string) error {
 }
 
 // ListAgents returns every live agent herdr recognizes, except the caller's own pane.
-// Cost is left at -1 (unknown) for the caller to fill.
+// Cost and Tokens are left at -1 (unknown) for the caller to fill.
 func ListAgents() ([]Agent, error) {
 	var res struct {
 		Agents []Agent `json:"agents"`
@@ -102,7 +111,7 @@ func ListAgents() ([]Agent, error) {
 	}
 	res.Agents = agents
 	for i := range res.Agents {
-		res.Agents[i].Cost = -1
+		res.Agents[i].Cost, res.Agents[i].Tokens = -1, -1
 	}
 	return res.Agents, nil
 }

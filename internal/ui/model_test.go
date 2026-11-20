@@ -15,6 +15,7 @@ import (
 	"github.com/rohansharmasitoula/cutie/internal/omp"
 	"github.com/rohansharmasitoula/cutie/internal/state"
 	"github.com/rohansharmasitoula/cutie/internal/testutil"
+	"github.com/rohansharmasitoula/cutie/internal/usage"
 )
 
 // fakeBackend serves set data and records what the dashboard asks the outside world
@@ -23,7 +24,7 @@ type fakeBackend struct {
 	snap   github.Snapshot
 	agents []herdr.Agent
 	limits []omp.Limit
-	stats  omp.Stats
+	stats  usage.Stats
 	tail   []string
 
 	tailErr, focusErr, openErr, closeErr error
@@ -45,7 +46,7 @@ type startCall struct {
 func (f *fakeBackend) Snapshot() (github.Snapshot, error) { return f.snap, nil }
 func (f *fakeBackend) Agents() ([]herdr.Agent, error)     { return f.agents, nil }
 func (f *fakeBackend) Limits() ([]omp.Limit, error)       { return f.limits, nil }
-func (f *fakeBackend) Stats() (omp.Stats, error)          { return f.stats, nil }
+func (f *fakeBackend) Stats() (usage.Stats, error)        { return f.stats, nil }
 func (f *fakeBackend) Tail(string, int) ([]string, error) { return f.tail, f.tailErr }
 func (f *fakeBackend) Start(ws, tab, dir, agent, kind, prompt string, args []string) error {
 	f.starts = append(f.starts, startCall{ws, tab, dir, agent, kind, prompt, args})

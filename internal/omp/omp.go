@@ -5,6 +5,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"github.com/rohansharmasitoula/cutie/internal/usage"
 	"github.com/rohansharmasitoula/cutie/internal/utils"
 	"io"
 	"io/fs"
@@ -53,23 +54,9 @@ func FetchLimits() ([]Limit, error) {
 	return limits, nil
 }
 
-type Share struct {
-	Name string
-	Cost float64
-}
-
-// Stats is the last 24 hours of model usage from `omp stats`.
-type Stats struct {
-	Cost         float64
-	Tokens       int64
-	HourlyTokens []int64 // oldest first
-	Models       []Share // by cost, highest first
-	Folders      []Share // by cost, highest first
-}
-
 // FetchStats runs `omp stats --json`, which first syncs new session files (a few seconds).
 // Spend per folder is named relative to the closest of roots.
-func FetchStats(roots []string) (Stats, error) {
+func FetchStats(roots []string) (usage.Stats, error) {
 	var resp struct {
 		Overall struct {
 			TotalCost float64 `json:"totalCost"`
@@ -89,21 +76,21 @@ func FetchStats(roots []string) (Stats, error) {
 		} `json:"byFolder"`
 	}
 	if err := utils.RunJSON(&resp, "omp", "stats", "--json"); err != nil {
-		return Stats{}, err
+		return usage.Stats{}, err
 	}
-	s := Stats{Cost: resp.Overall.TotalCost}
+	s := usage.Stats{Cost: resp.Overall.TotalCost}
 	sort.Slice(resp.TimeSeries, func(i, j int) bool { return resp.TimeSeries[i].Timestamp < resp.TimeSeries[j].Timestamp })
 	for _, t := range resp.TimeSeries {
 		s.HourlyTokens = append(s.HourlyTokens, t.Tokens)
 		s.Tokens += t.Tokens
 	}
 	for _, m := range resp.ByModel {
-		s.Models = append(s.Models, Share{strings.TrimPrefix(m.Model, "claude-"), m.TotalCost})
+		s.Models = append(s.Models, usage.Share{Name: strings.TrimPrefix(m.Model, "claude-"), Cost: m.TotalCost})
 	}
 	for _, f := range resp.ByFolder {
-		s.Folders = append(s.Folders, Share{folderName(f.Folder, roots), f.TotalCost})
+		s.Folders = append(s.Folders, usage.Share{Name: folderName(f.Folder, roots), Cost: f.TotalCost})
 	}
-	byCost := func(xs []Share) { sort.Slice(xs, func(i, j int) bool { return xs[i].Cost > xs[j].Cost }) }
+	byCost := func(xs []usage.Share) { sort.Slice(xs, func(i, j int) bool { return xs[i].Cost > xs[j].Cost }) }
 	byCost(s.Models)
 	byCost(s.Folders)
 	return s, nil
@@ -182,15 +169,16 @@ func (c *CostMeter) SessionCost(path string) (float64, error) {
 }
 
 type usageLine struct {
-	Type    string `json:"type"`
-	Usage   *usage `json:"usage"`
+	Type    string     `json:"type"`
+	Usage   *costUsage `json:"usage"`
 	Message *struct {
-		Role  string `json:"role"`
-		Usage *usage `json:"usage"`
+		Role  string     `json:"role"`
+		Usage *costUsage `json:"usage"`
 	} `json:"message"`
 }
 
-type usage struct {
+// costUsage is the part of an omp usage record cutie reads.
+type costUsage struct {
 	Cost struct {
 		Total float64 `json:"total"`
 	} `json:"cost"`

@@ -17,6 +17,7 @@ import (
 	"github.com/rohansharmasitoula/cutie/internal/omp"
 	"github.com/rohansharmasitoula/cutie/internal/state"
 	"github.com/rohansharmasitoula/cutie/internal/testutil"
+	"github.com/rohansharmasitoula/cutie/internal/usage"
 )
 
 // ---- driver ----
@@ -137,7 +138,7 @@ func fixture(t *testing.T) (model, *fakeBackend) {
 	root := t.TempDir()
 	gitClone(t, root, "api")
 	gitClone(t, root, "web")
-	m, fb := newTestModel(t, config.Config{Folders: []config.Folder{{Path: root, StartIn: config.StartInClone}}, AgentKind: "claude", HasOmp: true, Guard: 0.85, WatchGap: 30 * time.Minute, Interval: time.Minute})
+	m, fb := newTestModel(t, config.Config{Folders: []config.Folder{{Path: root, StartIn: config.StartInClone}}, AgentKind: "claude", HasOmp: true, Limits: config.LimitsOmp, Spend: config.SpendOmp, Guard: 0.85, WatchGap: 30 * time.Minute, Interval: time.Minute})
 	inReview := minePR("api", 2)
 	inReview.Status, inReview.LastFeedback = github.StatusInReview, time.Time{}
 	m.mine = []github.PR{minePR("api", 1), inReview}
@@ -273,7 +274,7 @@ func TestStats(t *testing.T) {
 	if m.status != "no stats" || m.stats != nil {
 		t.Fatal(m.status)
 	}
-	m, _ = send(m, statsMsg{stats: omp.Stats{Cost: 3}})
+	m, _ = send(m, statsMsg{stats: usage.Stats{Cost: 3}})
 	if m.stats == nil || m.stats.Cost != 3 {
 		t.Fatal("stats not kept")
 	}

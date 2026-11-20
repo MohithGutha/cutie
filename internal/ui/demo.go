@@ -8,6 +8,7 @@ import (
 	"github.com/rohansharmasitoula/cutie/internal/github"
 	"github.com/rohansharmasitoula/cutie/internal/herdr"
 	"github.com/rohansharmasitoula/cutie/internal/omp"
+	"github.com/rohansharmasitoula/cutie/internal/usage"
 )
 
 // Demo mode (CUTIE_DEMO=1) shows made-up PRs, agents and usage, and calls neither
@@ -103,7 +104,7 @@ func demoTail(agent string) []string {
 	}
 }
 
-func demoUsage() ([]omp.Limit, omp.Stats, github.RateLimit) {
+func demoUsage() ([]omp.Limit, usage.Stats, github.RateLimit) {
 	now := time.Now()
 	limits := []omp.Limit{
 		{Window: "5h", Used: 0.42, ResetsAt: now.Add(2*time.Hour + 14*time.Minute)},
@@ -113,10 +114,10 @@ func demoUsage() ([]omp.Limit, omp.Stats, github.RateLimit) {
 	for i := range hourly {
 		hourly[i] *= 1_000_000
 	}
-	stats := omp.Stats{
+	stats := usage.Stats{
 		Cost: 48.2, Tokens: 331_000_000, HourlyTokens: hourly,
-		Models:  []omp.Share{{Name: "opus-4", Cost: 41.0}, {Name: "sonnet-4", Cost: 6.7}, {Name: "haiku-4", Cost: 0.5}},
-		Folders: []omp.Share{{Name: "api", Cost: 29.4}, {Name: "web", Cost: 12.1}, {Name: "infra", Cost: 6.7}},
+		Models:  []usage.Share{{Name: "opus-4", Cost: 41.0}, {Name: "sonnet-4", Cost: 6.7}, {Name: "haiku-4", Cost: 0.5}},
+		Folders: []usage.Share{{Name: "api", Cost: 29.4}, {Name: "web", Cost: 12.1}, {Name: "infra", Cost: 6.7}},
 	}
 	return limits, stats, github.RateLimit{Remaining: 4870, Limit: 5000, ResetAt: now.Add(41 * time.Minute)}
 }

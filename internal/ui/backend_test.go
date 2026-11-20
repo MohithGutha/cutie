@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/rohansharmasitoula/cutie/internal/config"
 	"github.com/rohansharmasitoula/cutie/internal/testutil"
@@ -35,7 +36,7 @@ func TestLiveBackendDelegatesToTheCLIs(t *testing.T) {
 		testutil.Rule{Match: "usage", Stdout: `{"reports":[]}`},
 		testutil.Rule{Match: "stats", Stdout: `{"overall":{"totalCost":1}}`},
 	)
-	be := newBackend(config.Config{Folders: folders(filepath.Join(home, "src"))})
+	be := newBackend(config.Config{Folders: folders(filepath.Join(home, "src")), Spend: config.SpendOmp})
 
 	if s, err := be.Snapshot(); err != nil || s.Login != "me" {
 		t.Fatalf("snapshot %+v %v", s, err)
@@ -128,5 +129,44 @@ func TestLiveBackendSearchesWithTheConfiguredScope(t *testing.T) {
 	}
 	if call := strings.Join(gh.Calls()[0], "|"); !strings.Contains(call, "issues=is:issue is:open assignee:@me archived:false user:acme -repo:acme/old") {
 		t.Fatalf("gh call: %q", call)
+	}
+}
+
+func TestClaudeCodeUsageSource(t *testing.T) {
+	testutil.Isolate(t)
+	logs := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", logs)
+	id := "e548a5f3-0000"
+	line := `{"type":"assistant","timestamp":"` + time.Now().UTC().Format(time.RFC3339) + `","requestId":"r","cwd":"/src/api","message":{"id":"m","model":"claude-opus-5","role":"assistant","usage":{"input_tokens":1,"output_tokens":2,"cache_creation_input_tokens":3,"cache_read_input_tokens":4}}}` + "\n"
+	if err := os.MkdirAll(filepath.Join(logs, "projects", "-src-api"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(logs, "projects", "-src-api", id+".jsonl"), []byte(line), 0o644)
+	testutil.NewFake(t, testutil.BinDir(t), "herdr", testutil.Rule{Match: "agent list", Stdout: `{"result":{"agents":[
+		{"name":"fix-acme-api-1","agent":"claude","pane_id":"p1","agent_session":{"kind":"id","value":"` + id + `"}},
+		{"name":"b","agent":"claude","pane_id":"p2","agent_session":{"kind":"id","value":"unknown-0000"}},
+		{"name":"c","agent":"omp","pane_id":"p3","agent_session":{"kind":"path","value":"/nope.jsonl"}}]}}`})
+
+	be := newBackend(config.Config{Folders: folders("/src"), Spend: config.SpendClaudeCode})
+	s, err := be.Stats()
+	if err != nil || s.Tokens != 10 || s.Priced() || s.Folders[0].Name != "api" {
+		t.Fatalf("stats %+v err %v", s, err)
+	}
+	as, err := be.Agents()
+	if err != nil || as[0].Tokens != 10 || as[1].Tokens != -1 || as[2].Cost != -1 {
+		t.Fatalf("a Claude agent's tokens, unknown session unknown, omp cost not read: %+v %v", as, err)
+	}
+
+	omp := newBackend(config.Config{Folders: folders("/src"), Spend: config.SpendOmp})
+	testutil.NewFake(t, testutil.BinDir(t), "herdr", testutil.Rule{Match: "agent list", Stdout: `{"result":{"agents":[
+		{"name":"a","agent":"claude","pane_id":"p1","agent_session":{"kind":"id","value":"` + id + `"}}]}}`})
+	if as, _ := omp.Agents(); as[0].Tokens != -1 {
+		t.Fatal("with omp as the source, Claude agents get no token count")
+	}
+
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("HOME", "")
+	if _, err := newBackend(config.Config{Spend: config.SpendClaudeCode}).Stats(); err == nil {
+		t.Fatal("no logs folder: the usage source reports why")
 	}
 }

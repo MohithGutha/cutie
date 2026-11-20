@@ -3,11 +3,14 @@ package ui
 import (
 	"os/exec"
 	"runtime"
+	"time"
 
+	"github.com/rohansharmasitoula/cutie/internal/claudecode"
 	"github.com/rohansharmasitoula/cutie/internal/config"
 	"github.com/rohansharmasitoula/cutie/internal/github"
 	"github.com/rohansharmasitoula/cutie/internal/herdr"
 	"github.com/rohansharmasitoula/cutie/internal/omp"
+	"github.com/rohansharmasitoula/cutie/internal/usage"
 )
 
 // backend is everything the dashboard reads from or does to the outside world.
@@ -18,7 +21,7 @@ type backend interface {
 	Agents() ([]herdr.Agent, error)
 	Tail(agent string, lines int) ([]string, error)
 	Limits() ([]omp.Limit, error)
-	Stats() (omp.Stats, error)
+	Stats() (usage.Stats, error)
 
 	// Start opens a pane in workspace ws, tab tab (rooted at dir) and starts the agent
 	// with args on its command line.
@@ -38,26 +41,44 @@ func newBackend(cfg config.Config) backend {
 	for i, f := range cfg.Folders {
 		roots[i] = f.Path
 	}
-	return &liveBackend{roots: roots, gh: github.NewFetcher(cfg.SearchScope()), meter: omp.NewCostMeter()}
+	b := &liveBackend{roots: roots, spend: cfg.Spend, gh: github.NewFetcher(cfg.SearchScope()), meter: omp.NewCostMeter()}
+	if cfg.Spend == config.SpendClaudeCode {
+		var dir string
+		if dir, b.claudeErr = claudecode.Dir(); b.claudeErr == nil {
+			b.claude = claudecode.NewReader(dir, roots)
+		}
+	}
+	return b
 }
 
 type liveBackend struct {
-	roots []string
-	gh    *github.Fetcher
-	meter *omp.CostMeter
+	roots     []string
+	spend     string             // the configured usage source
+	claude    *claudecode.Reader // Claude Code's logs, when spend is claude-code
+	claudeErr error              // why there is no reader, when spend is claude-code
+	gh        *github.Fetcher
+	meter     *omp.CostMeter
 }
 
 func (b *liveBackend) Snapshot() (github.Snapshot, error) {
 	return b.gh.Fetch()
 }
 
-// Agents lists herdr's agents and fills in the cost of omp sessions.
+// Agents lists herdr's agents with what each has used, from the configured source:
+// dollars for omp agents from omp's session files, or tokens for Claude agents from
+// Claude Code's logs.
 func (b *liveBackend) Agents() ([]herdr.Agent, error) {
 	list, err := herdr.ListAgents()
 	for i := range list {
-		if p := list[i].SessionPath(); p != "" && list[i].Kind == "omp" { // cost is read from omp session files
-			if c, err := b.meter.SessionCost(p); err == nil {
-				list[i].Cost = c
+		a := &list[i]
+		switch {
+		case b.spend == config.SpendOmp && a.Kind == "omp" && a.SessionPath() != "":
+			if c, err := b.meter.SessionCost(a.SessionPath()); err == nil {
+				a.Cost = c
+			}
+		case b.claude != nil && a.Kind == "claude" && a.SessionID() != "":
+			if n, err := b.claude.SessionTokens(a.SessionID()); err == nil {
+				a.Tokens = n
 			}
 		}
 	}
@@ -68,7 +89,17 @@ func (b *liveBackend) Tail(agent string, lines int) ([]string, error) {
 	return herdr.AgentTail(agent, lines)
 }
 func (b *liveBackend) Limits() ([]omp.Limit, error) { return omp.FetchLimits() }
-func (b *liveBackend) Stats() (omp.Stats, error)    { return omp.FetchStats(b.roots) }
+
+// Stats is the last 24 hours from the configured source.
+func (b *liveBackend) Stats() (usage.Stats, error) {
+	if b.spend != config.SpendClaudeCode {
+		return omp.FetchStats(b.roots)
+	}
+	if b.claudeErr != nil {
+		return usage.Stats{}, b.claudeErr
+	}
+	return b.claude.Stats(time.Now())
+}
 
 func (b *liveBackend) Start(ws, tab, dir, agent, kind, prompt string, args []string) error {
 	pane, err := herdr.FreePane(ws, tab, dir)
@@ -115,7 +146,7 @@ func (b *demoBackend) Agents() ([]herdr.Agent, error) {
 }
 func (b *demoBackend) Tail(agent string, _ int) ([]string, error)      { return demoTail(agent), nil }
 func (b *demoBackend) Limits() ([]omp.Limit, error)                    { l, _, _ := demoUsage(); return l, nil }
-func (b *demoBackend) Stats() (omp.Stats, error)                       { _, s, _ := demoUsage(); return s, nil }
+func (b *demoBackend) Stats() (usage.Stats, error)                     { _, s, _ := demoUsage(); return s, nil }
 func (b *demoBackend) Start(_, _, _, _, _, _ string, _ []string) error { return nil }
 func (b *demoBackend) Prompt(string, string) error                     { return nil }
 func (b *demoBackend) Focus(string) error                              { return nil }
