@@ -19,13 +19,12 @@ jobs:
         run: go vet ./...
       - name: build
         run: go build ./...
-      - name: test (race detector, 100% statement coverage)
+      - name: test (race detector, every statement covered)
         run: |
           go test -race -coverpkg=./... -coverprofile=coverage.out ./...
-          total=$(go tool cover -func=coverage.out | tail -1 | awk '{print $NF}')
-          echo "coverage: $total"
-          if [ "$total" != "100.0%" ]; then
-            echo "Coverage must stay at 100%. Uncovered functions:"
-            go tool cover -func=coverage.out | grep -v '100.0%$'
-            exit 1
-          fi
+          go tool cover -func=coverage.out | tail -1
+          # The total is rounded, so one untested statement in thousands still reads 100.0%:
+          # check every block instead. -coverpkg lists a block once per test binary, and it
+          # is covered when any of them ran it.
+          awk 'NR > 1 { if ($NF > 0) hit[$1] = 1; else if (!($1 in hit)) hit[$1] = 0 }
+               END { for (b in hit) if (!hit[b]) { print "not covered: " b; n++ }; exit (n > 0) }' coverage.out
