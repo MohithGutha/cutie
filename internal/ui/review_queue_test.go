@@ -48,6 +48,10 @@ func TestQueueHold(t *testing.T) {
 		{"a review working", func(m *model) { m.agents = []herdr.Agent{{Name: "rev-acme-web-1", Status: "working"}} }, "waiting for rev-acme-web-1 (working)"},
 		{"a review waiting for you", func(m *model) { m.agents = []herdr.Agent{{Name: "rev-acme-web-1", Status: "blocked"}} }, "waiting for rev-acme-web-1 (blocked)"},
 		{"settling after a start", func(m *model) { m.queueAfter = time.Now().Add(9 * time.Second) }, "next in 9s"},
+		{"at agents.max_running", func(m *model) {
+			m.cfg.MaxAgents = 2
+			m.byName = map[string]herdr.Agent{"fix-acme-api-1": {Status: "idle"}, "rev-acme-web-1": {Status: "idle"}}
+		}, "held: 2 agents open (agents.max_running)"},
 	}
 	for _, c := range cases {
 		mm := m
@@ -201,6 +205,58 @@ func TestWatcherQueuesReRequests(t *testing.T) {
 	runCmds(t, &m)
 	if len(m.queue) != 1 {
 		t.Fatalf("queued twice: %v", m.queue)
+	}
+}
+
+// The queue waits while cutie's agents number agents.max_running, idle ones included:
+// finished copilot drafts stay open until you OK them, and must not pile up.
+func TestTheQueueWaitsAtTheCap(t *testing.T) {
+	m, fb := queueModel(t)
+	p := reviewPR("api", 5, github.StatusToReview)
+	m.review = []github.PR{p}
+	m.queue = state.Queue{p.Key()}
+	m.cfg.MaxAgents = 2
+	m.byName = map[string]herdr.Agent{
+		"fix-acme-api-1": {Name: "fix-acme-api-1", Status: "idle"},
+		"rev-acme-web-1": {Name: "rev-acme-web-1", Status: "idle"},
+		"my-own-pane":    {Name: "my-own-pane", Status: "working"}, // not cutie's: never counts
+	}
+	m.agents = []herdr.Agent{m.byName["fix-acme-api-1"], m.byName["rev-acme-web-1"], m.byName["my-own-pane"]}
+	if h := m.queueHold(); h != "held: 2 agents open (agents.max_running)" || m.runQueue() != nil {
+		t.Fatalf("at the cap: %q", h)
+	}
+	mustHave(t, "queue lines", lines(m.queueLines(100)), "⧗ Review queue", "held: 2 agents open (agents.max_running)")
+	// The cap is a more lasting reason than the settle wait, so it is the one shown.
+	m.queueAfter = time.Now().Add(9 * time.Second)
+	if h := m.queueHold(); h != "held: 2 agents open (agents.max_running)" {
+		t.Fatalf("at the cap while settling: %q", h)
+	}
+	m.queueAfter = time.Time{}
+
+	m.cfg.MaxAgents = 3
+	if h := m.queueHold(); h != "" {
+		t.Fatalf("below the cap: %q", h)
+	}
+	m.cfg.MaxAgents = 0
+	if h := m.queueHold(); h != "" {
+		t.Fatalf("0 means no cap: %q", h)
+	}
+	m.cfg.MaxAgents = 1 // enter is never held, so cutie's agents can pass the cap
+	if h := m.queueHold(); h != "held: 2 agents open (agents.max_running)" {
+		t.Fatalf("above the cap, the count is what is open: %q", h)
+	}
+
+	// Closing an agent makes room, and the queue starts its review.
+	m.cfg.MaxAgents = 2
+	delete(m.byName, "fix-acme-api-1")
+	m.agents = m.agents[1:]
+	if cmd := m.runQueue(); cmd == nil {
+		t.Fatal("room under the cap: the review starts")
+	} else {
+		cmd()
+	}
+	if len(fb.starts) != 1 || fb.starts[0].agent != "rev-acme-api-5" {
+		t.Fatalf("starts %+v", fb.starts)
 	}
 }
 

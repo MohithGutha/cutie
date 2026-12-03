@@ -833,7 +833,9 @@ func (m model) ownAgents() int {
 
 // queueHold says why the review queue cannot start its next review now, or "" when it
 // can: reviews run one at a time, so it waits for any review agent that is starting,
-// working or waiting for you, then for queueSettle, and holds under the spending guard.
+// working or waiting for you, then while cutie's agents number agents.max_running (idle
+// ones too: a finished copilot draft stays open until you OK it), then for queueSettle,
+// and holds under the spending guard.
 func (m model) queueHold() string {
 	switch {
 	case m.refreshed.IsZero():
@@ -850,6 +852,9 @@ func (m model) queueHold() string {
 		if agents.IsReview(a.Name) && (a.Status == "working" || a.Status == "blocked") {
 			return "waiting for " + a.Name + " (" + a.Status + ")"
 		}
+	}
+	if n := m.ownAgents(); m.cfg.MaxAgents > 0 && n >= m.cfg.MaxAgents {
+		return fmt.Sprintf("held: %d agents open (agents.max_running)", n)
 	}
 	if wait := time.Until(m.queueAfter); wait > 0 {
 		return fmt.Sprintf("next in %ds", int(wait.Seconds())+1)

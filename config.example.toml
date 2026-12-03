@@ -36,7 +36,8 @@ limits = "omp"
 spend = "claude-code"
 
 [agents]
-# Watchers start no new agent while this many of cutie's agents run; 0 means no cap.
+# Watchers and the review queue start no new agent while this many of cutie's agents
+# are open; 0 means no cap. enter is never held.
 max_running = 4
 
 [reviews]

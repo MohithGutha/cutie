@@ -31,7 +31,7 @@ type Config struct {
 	PromptsDir  string        // folder whose prompt files replace the built-in ones
 	Limits      string        // where the 5 hour and 7 day bars come from: LimitsOmp or LimitsNone
 	Spend       string        // where 24h usage and agent usage come from: SpendOmp, SpendClaudeCode or SpendNone
-	MaxAgents   int           // watchers start no agent while cutie's own agents number this many; 0: no cap
+	MaxAgents   int           // watchers and the review queue start no agent while cutie's own agents number this many; 0: no cap
 	Autopilot   bool          // reviews.autopilot: m may switch a PR you review to autopilot, which posts without asking
 	UpdateCheck bool          // updates.check: look up upstream cutie's latest release at start and every 12 hours
 	File        string        // the config file that was read; "" when there was none
