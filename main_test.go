@@ -24,7 +24,10 @@ func setup(t *testing.T) (ran *bool, code *int) {
 	*code = -1
 	oldRun, oldExit := runUI, exit
 	t.Cleanup(func() { runUI, exit = oldRun, oldExit })
-	runUI = func(config.Config, agents.Prompts, state.Watches, state.Sizes) error { *ran = true; return nil }
+	runUI = func(config.Config, agents.Prompts, state.Watches, state.Queue, state.Modes, state.Sizes) error {
+		*ran = true
+		return nil
+	}
 	exit = func(c int) { *code = c }
 	return ran, code
 }
@@ -50,6 +53,8 @@ func TestRunNamesTheFileThatFailedToLoad(t *testing.T) {
 	cases := map[string]string{
 		filepath.Join("prompts", "fix-start.md"): "loading prompts",
 		"watches.json":                           "loading watches",
+		"queue.json":                             "loading the review queue",
+		"modes.json":                             "loading review modes",
 		"sizes.json":                             "loading sizes",
 	}
 	for file, want := range cases {
@@ -82,5 +87,28 @@ func TestRunLoadsPromptsFromTheConfiguredFolder(t *testing.T) {
 	t.Setenv("CUTIE_CONFIG", cfg)
 	if err := run(); err == nil || !strings.Contains(err.Error(), "loading prompts") {
 		t.Fatalf("prompts.dir should be read: %v", err)
+	}
+}
+
+// run hands the dashboard the saved review queue and review modes.
+func TestRunPassesTheQueueAndModes(t *testing.T) {
+	setup(t)
+	if err := (state.Queue{"acme/api#5"}).Save(); err != nil {
+		t.Fatal(err)
+	}
+	if err := (state.Modes{"acme/api#5": "autopilot"}).Save(); err != nil {
+		t.Fatal(err)
+	}
+	var q state.Queue
+	var md state.Modes
+	runUI = func(_ config.Config, _ agents.Prompts, _ state.Watches, gotQ state.Queue, gotMd state.Modes, _ state.Sizes) error {
+		q, md = gotQ, gotMd
+		return nil
+	}
+	if err := run(); err != nil {
+		t.Fatal(err)
+	}
+	if len(q) != 1 || q[0] != "acme/api#5" || md["acme/api#5"] != "autopilot" {
+		t.Fatalf("queue %v modes %v", q, md)
 	}
 }

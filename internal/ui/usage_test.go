@@ -103,7 +103,7 @@ func TestTheCapHoldsNewAgents(t *testing.T) {
 			held++
 		}
 	}
-	if held != 2 || !strings.Contains(m.events[0].Text, "2 waiting: 4 agents already running (agents.max_running)") {
+	if held != 2 || m.events[0].Text != "watchers checked 6 PR(s) · 4 woken · 2 waiting: 4 agents already running (agents.max_running)" {
 		t.Fatalf("held %d, activity %q", held, m.events[0].Text)
 	}
 	mustHave(t, "watchers line", lines(m.tokensBody(80)), "at most 4 agents")

@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"github.com/rohansharmasitoula/cutie/internal/agents"
 	"github.com/rohansharmasitoula/cutie/internal/config"
 	"github.com/rohansharmasitoula/cutie/internal/github"
 	"github.com/rohansharmasitoula/cutie/internal/herdr"
@@ -38,7 +39,8 @@ var (
 		github.StatusNeedsWork:       cBad,
 		github.StatusApproved:        cGood,
 		github.StatusToReview:        cPurple,
-		github.StatusReviewedUpdated: cBad,
+		github.StatusReRequested:     cBad,
+		github.StatusReviewedUpdated: cWarn,
 		github.StatusReviewed:        cDim,
 	}
 	agentColor = map[string]lipgloss.Color{
@@ -276,8 +278,21 @@ func (m model) headerBar() string {
 	if n := counts["blocked"]; n > 0 {
 		parts = append(parts, bad.Bold(true).Render(fmt.Sprintf("▲ %d need you", n)))
 	}
+	if n := len(m.modes); n > 0 {
+		parts = append(parts, bad.Render(fmt.Sprintf("✈ %d on autopilot", n)))
+	}
+	if n := len(m.queue); n > 0 {
+		parts = append(parts, warn.Render(fmt.Sprintf("⧗ %d queued", n)))
+	}
+	if m.latest != "" {
+		parts = append(parts, good.Bold(true).Render("⬆ "+m.latest+" available · ? shows how"))
+	}
 	if m.paused {
-		parts = append(parts, bad.Render("⏸ watchers paused"))
+		what := "watchers"
+		if len(m.queue) > 0 {
+			what = "watchers and queue"
+		}
+		parts = append(parts, bad.Render("⏸ "+what+" paused"))
 	}
 	right := dim.Render("⟳ refreshing")
 	if !m.loading && !m.refreshed.IsZero() {
@@ -304,7 +319,7 @@ func (m model) footer() string {
 			line1 = dim.Render(" " + m.status)
 		}
 	}
-	keys := " enter agent · w watch · p prompt · x close agent · o open · tab mine/review/issues · / filter · s sort · g group · b bots · d drafts · space fold · R force · drag borders to resize · = reset · ? help · q quit"
+	keys := " enter agent · a queue review · m copilot/autopilot (per PR) · w watch · p prompt · x close agent · o open · tab mine/review/issues · / filter · s sort · g group · b bots · d drafts · space fold · R force · drag borders to resize · = reset · ? help · q quit"
 	return utils.Fit(line1, m.width) + "\n" + dim.Render(utils.Fit(keys, m.width))
 }
 
@@ -404,11 +419,17 @@ func (m model) renderItem(it item, selected bool, w int) string {
 	}
 
 	right := m.agentCell(prWork(p))
+	if !p.Mine {
+		right = append(right, m.modeMark(p))
+	}
+	if pos := m.queuePos(p.Key()); pos > 0 {
+		right = append(right, warn.Render(fmt.Sprintf("⧗ queue %d", pos)))
+	}
 	if n := p.Open(); n > 0 {
 		right = append(right, bad.Render(fmt.Sprintf("%d open", n)))
 	}
 	if n := p.Unresolved() - p.Open(); n > 0 {
-		right = append(right, dim.Render(fmt.Sprintf("%d replied", n)))
+		right = append(right, dim.Render(fmt.Sprintf("%d on reviewer", n)))
 	}
 	if !p.Mine {
 		right = append(right, dim.Render("@"+p.Author))
@@ -446,6 +467,13 @@ func (m model) renderIssue(i github.Issue, label string, selected bool, w int) s
 		ref = label + " " + ref
 	}
 	right := m.agentCell(issueWork(i))
+	if len(i.Linked) > 0 {
+		var prs []string
+		for _, lp := range i.Linked {
+			prs = append(prs, fg(linkedColor(lp), linkedRef(i, lp)))
+		}
+		right = append(right, "→ "+strings.Join(prs, " "))
+	}
 	if len(i.Labels) > 0 {
 		right = append(right, fg(cPurple, strings.Join(i.Labels, ",")))
 	}
@@ -460,6 +488,49 @@ func (m model) renderIssue(i github.Issue, label string, selected bool, w int) s
 		return sel.Render(ansi.Strip(line))
 	}
 	return line
+}
+
+// linkedRef is "#N", with the repo when the PR lives in another repo than the issue.
+func linkedRef(i github.Issue, lp github.LinkedPR) string {
+	if lp.Repo != i.Repo {
+		return fmt.Sprintf("%s#%d", lp.Repo[strings.LastIndex(lp.Repo, "/")+1:], lp.Number)
+	}
+	return fmt.Sprintf("#%d", lp.Number)
+}
+
+// linkedColor: merged green, draft dim, open cyan.
+func linkedColor(lp github.LinkedPR) lipgloss.Color {
+	switch {
+	case lp.State == "MERGED":
+		return cGood
+	case lp.IsDraft:
+		return cDim
+	}
+	return cCyan
+}
+
+// linkedLines lists the issue's linked PRs, with cutie's status for the ones in your list.
+func (m model) linkedLines(i github.Issue) []string {
+	if len(i.Linked) == 0 {
+		return nil
+	}
+	known := map[string]github.PR{}
+	for _, p := range m.allPRs() {
+		known[p.Key()] = p
+	}
+	l := []string{bold.Render(fmt.Sprintf("Linked PRs (%d)", len(i.Linked)))}
+	for _, lp := range i.Linked {
+		state := strings.ToLower(lp.State)
+		if lp.IsDraft && lp.State == "OPEN" {
+			state = "draft"
+		}
+		line := fg(linkedColor(lp), linkedRef(i, lp)) + " " + dim.Render(state)
+		if p, ok := known[fmt.Sprintf("%s#%d", lp.Repo, lp.Number)]; ok {
+			line = fg(linkedColor(lp), linkedRef(i, lp)) + " " + p.Title + dim.Render(" · ") + fg(statusColor[p.Status], p.Status.Label())
+		}
+		l = append(l, line)
+	}
+	return append(l, "")
 }
 
 // waitColor warms with time since the last push: fresh, a day, several days.
@@ -477,6 +548,10 @@ func waitColor(d time.Duration) lipgloss.Color {
 
 func (m model) detail(w int) (string, []string) {
 	if m.help {
+		if m.latest != "" {
+			update := []string{good.Bold(true).Render("⬆ cutie " + m.latest + " is out"), "  " + updateHint(m.cfg.ReleaseBuild), ""}
+			return "Help", append(update, helpLines()...)
+		}
 		return "Help", helpLines()
 	}
 	it := m.selectedItem()
@@ -508,6 +583,9 @@ func (m model) detail(w int) (string, []string) {
 	}
 	if _, ok := m.watches[p.Key()]; ok {
 		state += fg(cCyan, " · ◉ watching")
+	}
+	if pos := m.queuePos(p.Key()); pos > 0 {
+		state += warn.Render(fmt.Sprintf(" · ⧗ %d of %d in the review queue", pos, len(m.queue)))
 	}
 	add(state, "")
 
@@ -556,6 +634,14 @@ func (m model) detail(w int) (string, []string) {
 			what = "an orchestrator"
 		}
 	}
+	if !p.Mine {
+		add(bold.Render("Review mode ") + m.modeMark(p) + dim.Render(" · m switches, also mid-review"))
+		if m.modeFor(p) == agents.Autopilot {
+			add(dim.Render("posts the review with a verdict and opens follow-up issues by itself"))
+		} else {
+			add(dim.Render("drafts the review, verdict and follow-up issues, then waits for your OK"))
+		}
+	}
 	add("")
 	add(m.agentLines(prWork(p), what)...)
 
@@ -563,7 +649,7 @@ func (m model) detail(w int) (string, []string) {
 	if n := p.Unresolved(); n > 0 {
 		head := fmt.Sprintf("Unresolved threads (%d)", n)
 		if r := n - p.Open(); r > 0 {
-			head += fmt.Sprintf(" · %d replied by @%s, waiting on the reviewer", r, p.Author)
+			head += fmt.Sprintf(" · %d waiting on the reviewer (replied or re-requested)", r)
 		}
 		add("", bold.Render(head))
 		for _, t := range p.Threads {
@@ -572,7 +658,7 @@ func (m model) detail(w int) (string, []string) {
 				loc = fmt.Sprintf("%s:%d", t.Path, t.Line)
 			}
 			mark := bad.Render("● ")
-			if t.Replied {
+			if t.OnReviewer {
 				mark = dim.Render("↩ ")
 			}
 			add(mark + warn.Render(t.Author) + dim.Render(" · ") + loc)
@@ -619,6 +705,7 @@ func (m model) issueDetail(i github.Issue, w int) (string, []string) {
 	}
 	meta = append(meta, dim.Render(fmt.Sprintf("%d comment(s)", i.Comments)))
 	l = append(l, strings.Join(meta, dim.Render(" · ")), "")
+	l = append(l, m.linkedLines(i)...)
 	l = append(l, m.agentLines(issueWork(i), "an agent on the issue")...)
 
 	// The body goes last: it can be long, and the panel cuts what does not fit.
@@ -644,7 +731,7 @@ func (m model) repoSummary(repo string) []string {
 		}
 	}
 	var l []string
-	for _, s := range []github.Status{github.StatusNeedsWork, github.StatusReviewedUpdated, github.StatusToReview, github.StatusInReview, github.StatusApproved, github.StatusReviewed, github.StatusDraft} {
+	for _, s := range []github.Status{github.StatusNeedsWork, github.StatusReRequested, github.StatusToReview, github.StatusInReview, github.StatusApproved, github.StatusReviewedUpdated, github.StatusReviewed, github.StatusDraft} {
 		if counts[s] > 0 {
 			l = append(l, fmt.Sprintf("%s %d", utils.Fit(fg(statusColor[s], s.Label()), 12), counts[s]))
 		}
@@ -662,7 +749,9 @@ func helpLines() []string {
 		{"enter", "jump to the row's agent, or start one"},
 		{"p", "send a prompt to the row's agent"},
 		{"x x", "close the row's agent pane (asks first)"},
-		{"w", "watch a PR: wake the agent on new feedback / commits"},
+		{"w", "watch a PR: wake the agent on new feedback / a re-request"},
+		{"a", "queue a review: agents review one PR at a time (again to unqueue)"},
+		{"m", "review mode of the PR: copilot waits for your OK, autopilot posts, approves / requests changes and opens follow-up issues (works mid-review)"},
 		{"o", "open the PR or issue in the browser"},
 		{"tab, 1, 2, 3", "Mine / Review / Issues"},
 		{"/", "filter by text (esc clears)"},
@@ -686,7 +775,51 @@ func helpLines() []string {
 // ---- agents & tokens ----
 
 func (m model) agentsTitle() string {
-	return fmt.Sprintf("Agents · %d", len(m.agents))
+	t := fmt.Sprintf("Agents · %d", len(m.agents))
+	if n := len(m.queue); n > 0 {
+		t += fmt.Sprintf(" · ⧗ %d queued", n)
+	}
+	return t
+}
+
+// queueShown caps the review queue lines in the Agents panel, so the agents stay visible.
+const queueShown = 5
+
+// queueLines lists the review queue in order, with what it waits on.
+func (m model) queueLines(w int) []string {
+	if len(m.queue) == 0 {
+		return nil
+	}
+	hold := m.queueHold()
+	if hold == "" {
+		hold = "starting the next one"
+	}
+	l := []string{utils.Spread(warn.Render("⧗ Review queue"), dim.Render(hold), w)}
+	byKey := map[string]github.PR{}
+	for _, p := range m.review {
+		byKey[p.Key()] = p
+	}
+	for i, key := range m.queue[:min(len(m.queue), queueShown)] {
+		p, ok := byKey[key]
+		if !ok {
+			l = append(l, dim.Render(fmt.Sprintf("%d %s (not open)", i+1, key)))
+			continue
+		}
+		left := fmt.Sprintf("%s %s %s", dim.Render(fmt.Sprint(i+1)), bold.Render(ref(p)), p.Title)
+		l = append(l, utils.Spread(left, m.modeMark(p)+" "+fg(statusColor[p.Status], p.Status.Label()), w))
+	}
+	if more := len(m.queue) - queueShown; more > 0 {
+		l = append(l, dim.Render(fmt.Sprintf("… %d more", more)))
+	}
+	return append(l, "")
+}
+
+// modeMark is a review PR's mode as a short coloured tag.
+func (m model) modeMark(p github.PR) string {
+	if m.modeFor(p) == agents.Autopilot {
+		return bad.Render("✈ auto")
+	}
+	return dim.Render("✋ co")
 }
 
 func (m model) agentsBody(w int) []string {
@@ -703,20 +836,22 @@ func (m model) agentsBody(w int) []string {
 		}
 		return ri < rj
 	})
+	l := m.queueLines(w)
 	if len(as) == 0 {
-		return []string{dim.Render("no agents running")}
+		return append(l, dim.Render("no agents running"))
 	}
-	var l []string
 	var used total
+	var rows []string
 	for _, a := range as {
 		used.add(a)
 		label := a.Label()
 		if a.Name == "" {
 			label = dim.Render(label)
 		}
-		l = append(l, utils.Spread(fg(agentColor[a.Status], "●")+" "+label, dim.Render(agentUsage(a)), w))
+		rows = append(rows, utils.Spread(fg(agentColor[a.Status], "●")+" "+label, dim.Render(agentUsage(a)), w))
 	}
-	return append([]string{utils.Spread(dim.Render("blocked first"), dim.Render("total "+used.String()), w)}, l...)
+	l = append(l, utils.Spread(dim.Render("blocked first"), dim.Render("total "+used.String()), w))
+	return append(l, rows...)
 }
 
 // amount is dollars when known (cost ≥ 0), else tokens.

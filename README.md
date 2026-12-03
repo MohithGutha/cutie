@@ -9,7 +9,7 @@
 
 **A terminal dashboard for your pull requests and the AI coding agents working on them.**
 
-cutie lists your open PRs and the PRs waiting for your review, tells you which ones need you, and with one key starts a coding agent on a PR in its own [herdr](https://herdr.dev) pane. It then shows what each agent is doing and what it has cost, and can watch PRs to wake the agent when reviewers reply or authors push.
+cutie lists your open PRs and the PRs waiting for your review, tells you which ones need you, and with one key starts a coding agent on a PR in its own [herdr](https://herdr.dev) pane. It then shows what each agent is doing and what it has cost, and can watch PRs to wake the agent when reviewers reply or authors ask for another review.
 
 ![cutie demo](docs/demo.gif)
 
@@ -21,8 +21,9 @@ cutie lists your open PRs and the PRs waiting for your review, tells you which o
 | 🎯 **Only what needs you** | A PR is flagged when a reviewer is waiting on your reply or commented after your last push. Threads you've already answered stay quiet. |
 | ⚡ **An agent in one keystroke** | Press `enter` on a PR or an issue: cutie opens the repo in herdr, starts a coding agent in its own tab and hands it the work. Press it again to jump there. |
 | 👀 **See every agent at work** | Each agent's status, cost and latest output, right beside the PR's checks, reviewers and open threads. |
-| 🔔 **Watchers** | Watch a PR and its agent wakes up by itself when reviewers reply to yours, or when the author pushes to one you're reviewing. |
-| 💸 **Claude usage, always visible** | Your 5 hour and 7 day limits with reset timers, and the last 24 hours by hour, model and folder: dollars from omp, or tokens from Claude Code's own logs. Watchers pause before you run out. |
+| 🔔 **Watchers** | Watch a PR and its agent wakes up by itself when reviewers reply to yours; when the author re-requests your review on one you're reviewing, it joins the review queue. |
+| ✈️ **Copilot or autopilot reviews** | Per PR you review: the agent drafts the review and waits for your OK, or posts it with a verdict and opens follow-up issues by itself. `m` switches, even mid-review. |
+| 💸 **Claude usage, always visible** | Your 5 hour and 7 day limits with reset timers, and the last 24 hours by hour, model and folder: dollars from omp, or tokens from Claude Code's own logs. Watchers and the review queue pause before you run out. |
 | 🪶 **Light on GitHub** | One tiny query a minute; full details only for PRs that changed, so your API budget lasts. |
 | 🖱️ **Mouse or keyboard** | Click rows, drag borders to resize panels, filter, sort and fold repos. |
 
@@ -35,7 +36,7 @@ cutie lists your open PRs and the PRs waiting for your review, tells you which o
 | A coding agent herdr supports (`omp`, `claude`, `codex`, …) | Works on the PRs | ✅ |
 | [`omp`](https://github.com/can1357/oh-my-pi) | Claude plan limits; usage and agent costs for omp sessions | Optional |
 
-macOS and Linux. Go 1.24+ to build.
+macOS and Linux. Go 1.26+ to build or `go install`; the release binaries need no Go.
 
 ## Install
 
@@ -50,6 +51,14 @@ git clone https://github.com/rohansharmasitoula/cutie
 cd cutie
 go build -o ~/.local/bin/cutie .
 ```
+
+Or download a binary for macOS or Linux (Intel or ARM) from [Releases](https://github.com/rohansharmasitoula/cutie/releases), unpack it and put `cutie` on your `PATH`.
+
+### Updating
+
+cutie checks for a newer release when it starts and every 12 hours. When there is one, the top bar shows `⬆ vX.Y.Z available`, and the Activity panel and `?` help show the command that updates your copy: `go install github.com/rohansharmasitoula/cutie@latest`, or the release page if you downloaded a binary. `cutie --version` shows what you have.
+
+To hear about new versions, open the repo on GitHub and choose **Watch → Custom → Releases**. Each release lists its changes, and [CHANGELOG.md](CHANGELOG.md) keeps the full history, including what's merged but not released yet.
 
 ## Quick start
 
@@ -85,7 +94,7 @@ cutie reads `config.toml` from its folder (`~/Library/Application Support/cutie/
 | `[[folders]]` | `~/Development` | Folders holding your clones, searched in order; see below |
 | `usage.limits` | `"omp"` | Where the 5 hour and 7 day bars come from: `"omp"` or `"none"` |
 | `usage.spend` | `"omp"` | Where the 24h panel and each agent's usage come from: `"omp"` (dollars, for omp sessions), `"claude-code"` (tokens, read from Claude Code's logs in `~/.claude/projects` or `$CLAUDE_CONFIG_DIR/projects`) or `"none"` |
-| `agents.max_running` | `4` | Watchers start no new agent while this many of cutie's agents are running; `0` means no cap. Agents you opened yourself don't count |
+| `agents.max_running` | `4` | Watchers start no new agent on your PRs while this many of cutie's agents are running; `0` means no cap. Agents you opened yourself don't count, and the review queue runs one review at a time on its own |
 
 #### Folders
 
@@ -107,13 +116,13 @@ A clone is found by its git remotes first (any remote, so a fork's clone serves 
 | `CUTIE_AGENT` | `omp` | herdr agent kind to start: `omp`, `claude`, `codex`, … |
 | `CUTIE_INTERVAL` | `60` | Seconds between GitHub refreshes (minimum 10) |
 | `CUTIE_WATCH_MINUTES` | `30` | Minutes between watcher checks |
-| `CUTIE_GUARD` | `85` | Pause watchers when the Claude 5 hour window passes this percentage |
-| `CUTIE_DEMO` | unset | `1` shows made-up data and calls nothing |
+| `CUTIE_GUARD` | `85` | Pause watchers and the review queue when the Claude 5 hour window passes this percentage (with several Claude accounts in omp, the one with the most room counts) |
+| `CUTIE_DEMO` | unset | `1` shows made-up data and calls nothing. `herdr` keeps the made-up data but opens real herdr panes with scripted agents (no AI); run it in a throwaway session, `herdr --session cutie-demo` |
 | `CUTIE_CONFIG` | unset | Config file to read instead of `config.toml` in cutie's folder; it must exist |
 
 ### Prompts
 
-cutie sends an agent one of four messages. The built-in ones work with any agent: they ask it to read the PR with `gh`, fix or review it, commit locally, and **never push or post to GitHub**.
+cutie sends an agent one of five messages. The built-in ones work with any agent: they ask it to read the PR or issue with `gh`, then fix, review or build it. Fix and issue agents commit locally and **never push or post to GitHub**; review agents post only as the review mode allows (see below).
 
 To use your own, put a file with the same name in `~/Library/Application Support/cutie/prompts/` (macOS) or `~/.config/cutie/prompts/` (Linux), or in the folder set by `prompts.dir`:
 
@@ -122,16 +131,29 @@ To use your own, put a file with the same name in `~/Library/Application Support
 | `fix-start.md` | Starting an agent on your PR |
 | `fix-followup.md` | A watcher sees new review feedback on your PR |
 | `review-start.md` | Starting an agent on someone else's PR |
-| `review-followup.md` | A watcher sees new commits on a PR you review |
+| `review-followup.md` | Re-reviewing: a watcher sees a re-request, or the queue reaches a re-requested PR whose agent is still open |
 | `issue-start.md` | Starting an agent on an issue assigned to you |
 
-PR prompts are Go templates with `{{.URL}}`, `{{.Repo}}`, `{{.Number}}`, `{{.Branch}}`, `{{.Base}}`, `{{.Author}}`, `{{.HeadShort}}` and `{{.Dir}}` (the clone's path); the issue prompt has `{{.URL}}`, `{{.Repo}}`, `{{.Number}}`, `{{.Title}}`, `{{.Author}}` and `{{.Dir}}`. For example, to hand the work to your own subagent:
+PR prompts are Go templates with `{{.URL}}`, `{{.Repo}}`, `{{.Number}}`, `{{.Branch}}`, `{{.Base}}`, `{{.Author}}`, `{{.HeadShort}}`, `{{.Dir}}` (the clone's path) and `{{.Posting}}`; the issue prompt has `{{.URL}}`, `{{.Repo}}`, `{{.Number}}`, `{{.Title}}`, `{{.Author}}` and `{{.Dir}}`. The review prompts must contain `{{.Posting}}`, the review mode's rule on posting, and cutie refuses to start without it. For example, to hand the work to your own subagent:
 
 ```text
 Spawn an `orchestrator` task agent to address the review feedback on {{.URL}} (branch {{.Branch}}). Commit locally; do not push.
 ```
 
 The defaults are in [`internal/agents/prompts`](internal/agents/prompts).
+
+### Review mode
+
+Each PR you review has its own mode. `m` on its row switches it, whether the PR is queued, idle or mid-review. The row shows `✋ co` or `✈ auto`, and the top bar counts the PRs on autopilot.
+
+| Mode | What the review agent does |
+|---|---|
+| ✋ copilot (default) | Drafts the review, the reviewer's verdict (approve, request changes or comment) and the follow-up issues it calls for, then waits; it posts and opens issues only after you approve in its pane |
+| ✈ autopilot | Posts the review with the reviewer's verdict and opens the follow-up issues it calls for, in the repos it names, without asking; then reports what it did |
+
+What to post and where follow-up issues go is the reviewer's call; the mode only decides whether it waits for you.
+
+The mode goes out with each review prompt (`enter`, the queue, watchers). Switching a PR whose review agent is running sends that agent the new rule at once, even mid-review; an agent waiting on a question of its own has to be answered first. Modes are kept in `modes.json` and forgotten when the PR is merged or closed.
 
 ## Keys
 
@@ -142,6 +164,8 @@ The defaults are in [`internal/agents/prompts`](internal/agents/prompts).
 | `p` | Send a prompt to the row's agent |
 | `x` `x` | Close the row's agent pane (the first `x` asks) |
 | `w` | Watch or unwatch the PR |
+| `a` | Add the PR you review to the review queue, or take it out |
+| `m` | Switch the PR's review mode: copilot ↔ autopilot (also mid-review) |
 | `o` | Open the PR or issue in the browser |
 | `tab` / `1` / `2` / `3` | Mine / Review / Issues |
 | `/` | Filter (`esc` clears) |
@@ -160,27 +184,34 @@ The defaults are in [`internal/agents/prompts`](internal/agents/prompts).
 
 | Tab | Status | Meaning |
 |---|---|---|
-| Mine | `needs work` | A review thread waits on your reply, or a reviewer wrote after your last push |
+| Mine | `needs work` | A review thread waits on your reply, or a reviewer wrote after your last push. Re-requesting a reviewer hands their threads and feedback back to them |
 | Mine | `in review` / `approved` / `draft` | As on GitHub |
-| Review | `to review` | You haven't reviewed it |
-| Review | `new commits` | The author pushed after your last review |
+| Review | `to review` | You are requested as a reviewer and haven't reviewed it |
+| Review | `re-review` | You reviewed it and the author requested your review again |
+| Review | `new commits` | The author pushed after your last review but hasn't re-requested you; nothing to do yet |
 | Review | `reviewed` | You reviewed the current head |
+
+`enter`, `a` and the review queue only act on `to review` and `re-review`: a PR you review needs you only while GitHub lists you (or your team) as a requested reviewer.
 
 A PR is drawn as stacked when the same author's PR branch is its base. Shared branches (`main`, `staging`, `development`, …) never count.
 
 ### Agents
 
-For `owner/repo#N`, cutie uses the herdr workspace labelled `owner/repo` (created in the repo's clone if missing, or at its folder with `start_in = "folder"`), a tab labelled `fix #N`, `review #N` or `issue #N`, and an agent named `fix-owner-repo-N`, `rev-owner-repo-N` or `iss-owner-repo-N`. The name ties the agent to the PR or issue, so cutie can show its state and jump back to it. The Issues tab lists open issues assigned to you; they come with the same cheap poll as the PR list. Names longer than herdr's 32 characters keep their start and a short hash of the repo. The list groups PRs and issues by repo, and names a group `owner/name` only when two groups share a name, so a personal `docs` and a work `docs` stay apart.
+For `owner/repo#N`, cutie uses the herdr workspace labelled `owner/repo` (created in the repo's clone if missing, or at its folder with `start_in = "folder"`), a tab labelled `fix #N`, `review #N` or `issue #N`, and an agent named `fix-owner-repo-N`, `rev-owner-repo-N` or `iss-owner-repo-N`. The name ties the agent to the PR or issue, so cutie can show its state and jump back to it. The Issues tab lists open issues assigned to you; they come with the same cheap poll as the PR list. An issue's row shows its linked PRs (`→ #N`: open, draft dim, merged green), the ones in GitHub's Development section or with "Closes #N"; the detail panel lists them with cutie's status for PRs in your lists. Names longer than herdr's 32 characters keep their start and a short hash of the repo. The list groups PRs and issues by repo, and names a group `owner/name` only when two groups share a name, so a personal `docs` and a work `docs` stay apart.
 
 ### Watchers
 
-`w` remembers the PR's current state. Every `CUTIE_WATCH_MINUTES`, a watched PR with newer activity gets its agent woken with the follow-up prompt, or a new agent started. A watcher waits while its agent is working or waiting for you, and all watchers pause above `CUTIE_GUARD`. Watches end when the PR is merged or closed, and only run while cutie is open. The Activity panel logs every check. When `agents.max_running` of cutie's agents are already running, a watcher that would start one more waits for the next check instead, so a burst of review feedback can't open a session per PR.
+`w` remembers the PR's current state. Every `CUTIE_WATCH_MINUTES`, a watched PR with newer activity is acted on. On your PR, newer activity is review feedback: its agent is woken with the follow-up prompt, or a new agent started, and the watcher waits while that agent is working or waiting for you. On a PR you review, it is a re-request (pushes alone don't count): the PR joins the end of the review queue, unless it is already in it, so watched reviews also run one at a time. All watchers pause above `CUTIE_GUARD`. Watches end when the PR is merged or closed, and only run while cutie is open. The Activity panel logs every check. When `agents.max_running` of cutie's agents are already running, a watcher that would start one more on your PR waits for the next check instead, so a burst of review feedback can't open a session per PR. The review queue is not capped by it: it already runs one review at a time.
 
 herdr notifications fire when an agent starts waiting for you and when a watched PR of yours gets new feedback.
 
+### Review queue
+
+`a` on a PR in the Review tab puts it at the end of the review queue instead of starting an agent now; a watcher does the same when a watched review PR is re-requested. The queue starts one review at a time: the next PR gets its agent only when no review agent is starting, working or waiting for you. A PR that was merged, closed or no longer needs your review leaves the queue when its turn comes. The queue holds above `CUTIE_GUARD`, like the watchers, survives restarts, and only runs while cutie is open. The top of the Agents panel lists the queue in order and says what it is waiting for.
+
 ### Files
 
-cutie keeps `config.toml`, `watches.json`, `sizes.json` and `prompts/` in `~/Library/Application Support/cutie/` (macOS) or `~/.config/cutie/` (Linux).
+cutie keeps `config.toml`, `watches.json`, `queue.json`, `modes.json`, `sizes.json` and `prompts/` in `~/Library/Application Support/cutie/` (macOS) or `~/.config/cutie/` (Linux).
 
 ## Project layout
 
@@ -192,11 +223,15 @@ internal/
   herdr/                 workspaces, panes, agents, notifications
   omp/                   Claude plan windows, 24h stats, per-session cost
   agents/                agent names, watch triggers, prompt templates
-  state/                 watches and panel sizes on disk
+  state/                 watches, review queue, review modes and panel sizes on disk
   ui/                    Bubble Tea model, views, demo data
   utils/                 running CLIs, formatting, text layout
-docs/demo.tape           recording script for docs/demo.gif
+docs/demo.tape           recording script for docs/demo.gif (herdr settings: docs/herdr-demo.toml)
 ```
+
+## Contributing
+
+Bug reports, ideas and pull requests are welcome: [CONTRIBUTING.md](CONTRIBUTING.md) covers setup, the checks CI runs and how releases work. Please follow the [Code of Conduct](CODE_OF_CONDUCT.md), and report security problems privately as [SECURITY.md](SECURITY.md) describes.
 
 ## ☕ Support
 

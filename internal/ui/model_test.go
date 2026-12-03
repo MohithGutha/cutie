@@ -28,6 +28,8 @@ type fakeBackend struct {
 	tail   []string
 
 	tailErr, focusErr, openErr, closeErr error
+	latest                               string // the newest release tag
+	latestErr                            error
 
 	starts   []startCall
 	prompts  []string // agent names prompted
@@ -64,8 +66,9 @@ func (f *fakeBackend) Focus(agent string) error {
 	f.focused = append(f.focused, agent)
 	return f.focusErr
 }
-func (f *fakeBackend) Open(url string) error   { f.opened = append(f.opened, url); return f.openErr }
-func (f *fakeBackend) Close(pane string) error { f.closed = append(f.closed, pane); return f.closeErr }
+func (f *fakeBackend) LatestRelease() (string, error) { return f.latest, f.latestErr }
+func (f *fakeBackend) Open(url string) error          { f.opened = append(f.opened, url); return f.openErr }
+func (f *fakeBackend) Close(pane string) error        { f.closed = append(f.closed, pane); return f.closeErr }
 
 func newTestModel(t *testing.T, cfg config.Config) (model, *fakeBackend) {
 	t.Helper()
@@ -74,7 +77,7 @@ func newTestModel(t *testing.T, cfg config.Config) (model, *fakeBackend) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := newModel(cfg, ps, state.Watches{}, state.DefaultSizes())
+	m := newModel(cfg, ps, state.Watches{}, nil, state.Modes{}, state.DefaultSizes())
 	fb := &fakeBackend{}
 	m.be = fb
 	return m, fb

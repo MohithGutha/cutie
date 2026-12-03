@@ -83,12 +83,22 @@ func TestBaselineAndTriggered(t *testing.T) {
 		t.Fatal("older feedback must not trigger")
 	}
 
-	rev := github.PR{HeadOID: "abc"}
-	if Baseline(rev) != "abc" || Triggered(rev, "abc") {
-		t.Fatal("review PR at the reviewed head must not trigger")
+	// A PR you review triggers on a re-request, not on pushes: the baseline is your last
+	// review's time while GitHub asks you to review again.
+	rev := github.PR{HeadOID: "abc", Status: github.StatusReviewedUpdated, MyLastReview: t0}
+	if Baseline(rev) != "" || Triggered(rev, "") || Triggered(rev, "old") {
+		t.Fatal("new commits alone must not trigger a review watcher")
 	}
-	if !Triggered(rev, "old") {
-		t.Fatal("review PR with a new head must trigger")
+	rev.Status = github.StatusReRequested
+	if Baseline(rev) != "2026-11-01T10:00:00Z" || !Triggered(rev, "") {
+		t.Fatalf("a re-request must trigger: baseline %q", Baseline(rev))
+	}
+	if Triggered(rev, Baseline(rev)) {
+		t.Fatal("the same re-request must not trigger twice")
+	}
+	rev.MyLastReview = t0.Add(time.Hour) // you reviewed again and were re-requested again
+	if !Triggered(rev, "2026-11-01T10:00:00Z") {
+		t.Fatal("a re-request after a newer review must trigger")
 	}
 }
 
@@ -102,7 +112,7 @@ func TestDefaultPromptsRender(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	start, err := ps.Start(pr, "")
+	start, err := ps.Start(pr, "", Copilot)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +123,7 @@ func TestDefaultPromptsRender(t *testing.T) {
 	}
 	rev := pr
 	rev.Mine = false
-	follow, err := ps.FollowUp(rev, "")
+	follow, err := ps.FollowUp(rev, "", Copilot)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -135,12 +145,12 @@ func TestPromptOverrideReplacesOnlyThatPrompt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := ps.Start(pr, ""); got != "custom acme/api#412 0123456" {
+	if got, _ := ps.Start(pr, "", Copilot); got != "custom acme/api#412 0123456" {
 		t.Fatalf("override = %q", got)
 	}
 	rev := pr
 	rev.Mine = false
-	if got, _ := ps.Start(rev, ""); !strings.HasPrefix(got, "Review the pull request") {
+	if got, _ := ps.Start(rev, "", Copilot); !strings.HasPrefix(got, "Review the pull request") {
 		t.Fatalf("review-start should stay the default, got %q", got)
 	}
 }
@@ -158,7 +168,7 @@ func TestBadPromptOverridesFail(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ps.Start(pr, ""); err == nil {
+	if _, err := ps.Start(pr, "", Copilot); err == nil {
 		t.Fatal("an unknown field should fail at render time")
 	}
 }

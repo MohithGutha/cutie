@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"strconv"
 	"strings"
 	"time"
 
@@ -20,7 +21,7 @@ func demoPRs() (mine, review []github.PR) {
 	pr := func(repo string, n int, title, author, branch, base string, st github.Status, mineSide bool) github.PR {
 		return github.PR{
 			Repo: "acme/" + repo, RepoName: repo, Number: n, Title: title, Author: author,
-			URL: "https://github.com/acme/" + repo + "/pull/", Branch: branch, Base: base,
+			URL: "https://github.com/acme/" + repo + "/pull/" + strconv.Itoa(n), Branch: branch, Base: base,
 			HeadOID: "4f2c9a1e", Status: st, Mine: mineSide, CI: "SUCCESS",
 			UpdatedAt: ago(time.Duration(n%9+1) * time.Hour), LastCommit: ago(time.Duration(n%5+1) * 7 * time.Hour),
 		}
@@ -34,7 +35,7 @@ func demoPRs() (mine, review []github.PR) {
 	auth.Threads = []github.Thread{
 		{Author: "maya", Path: "auth/refresh.go", Line: 88, Body: "concern: the old token stays valid until expiry, so a stolen one keeps working after rotation."},
 		{Author: "maya", Path: "auth/refresh_test.go", Line: 12, Body: "suggestion: add a test that replays a rotated token and expects 401."},
-		{Author: "leo", Path: "docs/auth.md", Line: 40, Body: "question: should the docs mention the new grace window?", Replied: true},
+		{Author: "leo", Path: "docs/auth.md", Line: 40, Body: "question: should the docs mention the new grace window?", OnReviewer: true},
 	}
 	stack1 := pr("api", 418, "Feat | Billing | usage meter read model", "you", "you/418-usage-meter", "main", github.StatusInReview, true)
 	stack2 := pr("api", 421, "Feat | Billing | invoices read from the usage meter", "you", "you/421-invoices", "you/418-usage-meter", github.StatusInReview, true)
@@ -44,7 +45,7 @@ func demoPRs() (mine, review []github.PR) {
 	mine = []github.PR{auth, stack1, stack2, web, draft}
 
 	r1 := pr("web", 240, "Feat | Settings | team roles page", "maya", "maya/240-roles", "main", github.StatusToReview, false)
-	r2 := pr("api", 409, "Perf | Search | batch index writes", "leo", "leo/409-batch-index", "main", github.StatusReviewedUpdated, false)
+	r2 := pr("api", 409, "Perf | Search | batch index writes", "leo", "leo/409-batch-index", "main", github.StatusReRequested, false)
 	r2.Threads = []github.Thread{{Author: "you", Path: "search/index.go", Line: 51, Body: "the batch size should come from config"}}
 	r3 := pr("infra", 102, "Feat | Terraform | staging Redis cluster", "sam", "sam/102-redis", "main", github.StatusReviewed, false)
 	review = []github.PR{r1, r2, r3}
@@ -69,13 +70,15 @@ func demoIssues() []github.Issue {
 	issue := func(repo string, n int, title, author string, labels []string, comments int, age time.Duration, body string) github.Issue {
 		return github.Issue{
 			Repo: "acme/" + repo, RepoName: repo, Number: n, Title: title, Author: author, Labels: labels,
-			URL: "https://github.com/acme/" + repo + "/issues/", Comments: comments, Body: body,
+			URL: "https://github.com/acme/" + repo + "/issues/" + strconv.Itoa(n), Comments: comments, Body: body,
 			CreatedAt: now.Add(-4 * age), UpdatedAt: now.Add(-age),
 		}
 	}
+	search := issue("api", 430, "Rate-limit the public search endpoint", "maya", []string{"backend", "security"}, 4, 3*time.Hour,
+		"Search has no limit per API key, so one client can starve the others.\n\nAcceptance:\n- 60 requests a minute per key, configurable\n- 429 with a Retry-After header\n- a metric for rejected requests")
+	search.Linked = []github.LinkedPR{{Repo: "acme/api", Number: 431, URL: "https://github.com/acme/api/pull/431", State: "OPEN", IsDraft: true}}
 	return []github.Issue{
-		issue("api", 430, "Rate-limit the public search endpoint", "maya", []string{"backend", "security"}, 4, 3*time.Hour,
-			"Search has no limit per API key, so one client can starve the others.\n\nAcceptance:\n- 60 requests a minute per key, configurable\n- 429 with a Retry-After header\n- a metric for rejected requests"),
+		search,
 		issue("web", 251, "Dark mode for the settings pages", "leo", []string{"frontend"}, 1, 26*time.Hour,
 			"The settings pages ignore the theme toggle and stay light."),
 		issue("infra", 110, "Alert when the job queue backs up", "sam", []string{"ops"}, 0, 72*time.Hour,

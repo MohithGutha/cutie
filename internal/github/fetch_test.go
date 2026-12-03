@@ -62,6 +62,9 @@ func TestFetchListsDedupesAndCaches(t *testing.T) {
 	if len(s.Review) != 2 || s.Review[0].Number != 2 || s.Review[1].Number != 3 || s.Review[0].Mine {
 		t.Fatalf("review = %+v (B is both requested and reviewed and must appear once)", s.Review)
 	}
+	if s.Review[0].Status != StatusToReview || s.Review[1].Status != StatusReviewedUpdated {
+		t.Fatalf("only the requested search's PRs wait on you: %s, %s", s.Review[0].Status.Label(), s.Review[1].Status.Label())
+	}
 	if len(s.Issues) != 1 || s.Issues[0].Key() != "acme/web#3" || s.Issues[0].Labels[0] != "bug" || s.Issues[0].Comments != 2 {
 		t.Fatalf("issues = %+v (empty search nodes must be skipped)", s.Issues)
 	}

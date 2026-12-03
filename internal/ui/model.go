@@ -24,7 +24,12 @@ const (
 	agentPollInterval = 3 * time.Second
 	limitPollInterval = 60 * time.Second
 	statsPollInterval = 5 * time.Minute
-	tailLines         = 12
+	// releasePollInterval is how often cutie looks for a newer release of itself.
+	releasePollInterval = 12 * time.Hour
+	tailLines           = 12
+	// queueSettle is how long the review queue waits after any agent start or prompt,
+	// so the agent list shows the new agent working before the next review is picked.
+	queueSettle = 15 * time.Second
 )
 
 // ---- messages ----
@@ -54,6 +59,11 @@ type ghTickMsg struct{}
 type agentTickMsg struct{}
 type limitTickMsg struct{}
 type statsTickMsg struct{}
+type releaseTickMsg struct{}
+
+// releaseMsg carries the latest release tag; "" when it couldn't be read (offline, or
+// no release yet), which is not worth an error line.
+type releaseMsg struct{ tag string }
 type dispatchMsg struct {
 	key, note string
 	err       error
@@ -96,6 +106,11 @@ type model struct {
 	limits  []omp.Limit
 	stats   *usage.Stats
 	watches state.Watches
+	queue   state.Queue // review PRs waiting for the running review to finish
+	// queueAfter is the earliest time the queue may pick its next review.
+	queueAfter time.Time
+	modes      state.Modes // review PR key → "autopilot"; others are copilot
+	latest     string      // a newer cutie release than this build, e.g. v0.3.0
 	// inflight marks PR and issue keys with an agent start or prompt running.
 	inflight map[string]bool
 	events   []Event
@@ -132,28 +147,91 @@ type model struct {
 	confirmClose string
 }
 
-func newModel(cfg config.Config, ps agents.Prompts, w state.Watches, s state.Sizes) model {
+func newModel(cfg config.Config, ps agents.Prompts, w state.Watches, q state.Queue, md state.Modes, s state.Sizes) model {
 	in := textinput.New()
 	in.Prompt = ""
 	m := model{
-		cfg: cfg, prompts: ps, be: newBackend(cfg), watches: w, sizes: s,
+		cfg: cfg, prompts: ps, be: newBackend(cfg), watches: w, queue: q, modes: md, sizes: s,
 		inflight: map[string]bool{}, byName: map[string]herdr.Agent{}, collapsed: map[string]bool{},
 		grouped: true, hideBots: true, loading: true, input: in,
 	}
-	if cfg.Demo { // never show or overwrite the user's real watches
+	if cfg.Demo { // never show or overwrite the user's real watches, queue and modes
 		mine, _ := demoPRs()
 		m.watches = state.Watches{mine[0].Key(): agents.Baseline(mine[0]), mine[1].Key(): agents.Baseline(mine[1])}
+		m.queue = nil
+		m.modes = state.Modes{} // every review starts on copilot; m shows the switch
 		m.events = demoEvents()
 	}
 	return m
 }
 
+// modeFor is PR p's review mode: copilot unless you switched it to autopilot.
+func (m model) modeFor(p github.PR) agents.ReviewMode {
+	if agents.ReviewMode(m.modes[p.Key()]) == agents.Autopilot {
+		return agents.Autopilot
+	}
+	return agents.Copilot
+}
+
+// toggleMode switches the selected review PR between copilot and autopilot, queued or
+// not. A live review agent, even one mid-review, is told at once; herdr only refuses
+// an agent that is waiting on a question of its own.
+func (m model) toggleMode() (model, tea.Cmd) {
+	p := m.selectedPR()
+	if p == nil || p.Mine {
+		m.setStatus("review mode is for PRs you review; your own PRs and issues never post", false)
+		return m, nil
+	}
+	next := agents.Autopilot
+	if m.modeFor(*p) == agents.Autopilot {
+		next = agents.Copilot
+		delete(m.modes, p.Key())
+	} else {
+		m.modes[p.Key()] = string(next)
+	}
+	what := map[agents.ReviewMode]string{
+		agents.Autopilot: "posts its review with a verdict and opens follow-up issues by itself",
+		agents.Copilot:   "drafts the review and follow-up issues and waits for your OK",
+	}[next]
+	m.addEvents(Event{time.Now(), EventInfo, fmt.Sprintf("%s → %s", ref(*p), next)})
+	name, a, live := m.agentFor(*p)
+	if !live {
+		m.save("review modes", m.modes.Save, fmt.Sprintf("#%d → %s: its reviewer %s", p.Number, next, what))
+		return m, nil
+	}
+	m.save("review modes", m.modes.Save, "")
+	if a.Status == "blocked" {
+		m.setStatus(fmt.Sprintf("#%d → %s, but %s is waiting for you: answer it in its pane, then press m twice to tell it", p.Number, next, name), true)
+		return m, nil
+	}
+	m.setStatus(fmt.Sprintf("telling %s: %s…", name, next), false)
+	return m, m.promptCmd(p.Key(), name, agents.ModeChange(next), fmt.Sprintf("%s switched to %s", name, next))
+}
+
+// pruneModes forgets the modes of PRs that are no longer open.
+func (m *model) pruneModes() {
+	open := map[string]bool{}
+	for _, p := range m.review {
+		open[p.Key()] = true
+	}
+	changed := false
+	for k := range m.modes {
+		if !open[k] {
+			delete(m.modes, k)
+			changed = true
+		}
+	}
+	if changed {
+		m.save("review modes", m.modes.Save, "")
+	}
+}
+
 // Init loads everything once and starts one tick loop per data source. Ticks are only
 // rescheduled by their own handler, so manual refreshes never add loops.
 func (m model) Init() tea.Cmd {
-	return tea.Batch(m.fetchPRs(), m.fetchLimits(), m.fetchStats(),
+	return tea.Batch(m.fetchPRs(), m.fetchLimits(), m.fetchStats(), m.fetchRelease(),
 		func() tea.Msg { return agentTickMsg{} },
-		m.tick(ghTickMsg{}), m.tick(limitTickMsg{}), m.tick(statsTickMsg{}))
+		m.tick(ghTickMsg{}), m.tick(limitTickMsg{}), m.tick(statsTickMsg{}), m.tick(releaseTickMsg{}))
 }
 
 func (m model) tick(msg tea.Msg) tea.Cmd {
@@ -165,6 +243,8 @@ func (m model) tick(msg tea.Msg) tea.Cmd {
 		d = limitPollInterval
 	case statsTickMsg:
 		d = statsPollInterval
+	case releaseTickMsg:
+		d = releasePollInterval
 	}
 	return tea.Tick(d, func(time.Time) tea.Msg { return msg })
 }
@@ -236,6 +316,17 @@ func (m model) fetchStats() tea.Cmd {
 	return func() tea.Msg {
 		s, err := be.Stats()
 		return statsMsg{s, err}
+	}
+}
+
+func (m model) fetchRelease() tea.Cmd {
+	be := m.be
+	return func() tea.Msg {
+		tag, err := be.LatestRelease()
+		if err != nil {
+			tag = ""
+		}
+		return releaseMsg{tag}
 	}
 }
 
@@ -554,7 +645,7 @@ func (m model) agentFor(p github.PR) (string, herdr.Agent, bool) {
 // startCmd finds or creates the PR's pane and starts an agent there with the start prompt.
 func (m model) startCmd(p github.PR, note string) tea.Cmd {
 	dir, folder, dirErr := m.cloneFor(p.Repo)
-	prompt, err := m.prompts.Start(p, dir)
+	prompt, err := m.prompts.Start(p, dir, m.modeFor(p))
 	return m.startWorkCmd(prWork(p), dir, folder, prompt, errors.Join(dirErr, err), note)
 }
 
@@ -579,7 +670,7 @@ func (m model) startWorkCmd(w work, dir string, folder config.Folder, prompt str
 // followUpCmd sends the PR's live agent the follow-up prompt.
 func (m model) followUpCmd(p github.PR, name, note string) tea.Cmd {
 	dir, _, _ := m.cloneFor(p.Repo) // a missing clone only leaves {{.Dir}} empty
-	prompt, err := m.prompts.FollowUp(p, dir)
+	prompt, err := m.prompts.FollowUp(p, dir, m.modeFor(p))
 	if err != nil {
 		return func() tea.Msg { return dispatchMsg{key: p.Key(), err: err} }
 	}
@@ -601,13 +692,17 @@ func (m model) notifyCmd(title, body string) tea.Cmd {
 	}
 }
 
+// fiveHour is the 5 hour window the spending guard watches. With several Claude accounts
+// logged in, it is the one with the most room left, since agents can still run on it.
 func (m model) fiveHour() (omp.Limit, bool) {
+	var best omp.Limit
+	found := false
 	for _, l := range m.limits {
-		if l.Window == "5h" {
-			return l, true
+		if l.Window == "5h" && (!found || l.Used < best.Used) {
+			best, found = l, true
 		}
 	}
-	return omp.Limit{}, false
+	return best, found
 }
 
 // runWatchers wakes or starts agents for watched PRs with new activity. A watch whose
@@ -617,7 +712,7 @@ func (m *model) runWatchers() []tea.Cmd {
 	var cmds []tea.Cmd
 	open := map[string]bool{}
 	changed := false
-	checked, quiet, waiting, held, capped := 0, 0, 0, 0, 0
+	checked, quiet, waiting, held, queued, capped := 0, 0, 0, 0, 0, 0
 	running := m.ownAgents()
 	for _, p := range m.allPRs() {
 		open[p.Key()] = true
@@ -628,6 +723,19 @@ func (m *model) runWatchers() []tea.Cmd {
 		checked++
 		if m.inflight[p.Key()] || !agents.Triggered(p, baseline) {
 			quiet++
+			continue
+		}
+		// A re-request on a PR you review joins the review queue, which runs reviews
+		// one at a time; the new baseline marks this re-request as handled.
+		if !p.Mine {
+			if m.queuePos(p.Key()) == 0 {
+				m.queue = append(m.queue, p.Key())
+				m.save("review queue", m.queue.Save, "")
+				m.addEvents(Event{time.Now(), EventInfo, fmt.Sprintf("watcher queued %s (%d in queue)", ref(p), len(m.queue))})
+			}
+			queued++
+			m.watches[p.Key()] = agents.Baseline(p)
+			changed = true
 			continue
 		}
 		if m.paused {
@@ -659,8 +767,11 @@ func (m *model) runWatchers() []tea.Cmd {
 	// Every run leaves a line, so a check that finds nothing is visible too.
 	if checked > 0 {
 		parts := []string{fmt.Sprintf("watchers checked %d PR(s)", checked)}
-		if fired := checked - quiet - waiting - held - capped; fired > 0 {
+		if fired := checked - quiet - waiting - held - queued - capped; fired > 0 {
 			parts = append(parts, fmt.Sprintf("%d woken", fired))
+		}
+		if queued > 0 {
+			parts = append(parts, fmt.Sprintf("%d sent to the review queue", queued))
 		}
 		if quiet > 0 {
 			parts = append(parts, fmt.Sprintf("%d with nothing new from reviewers", quiet))
@@ -708,6 +819,114 @@ func (m model) ownAgents() int {
 		}
 	}
 	return n
+}
+
+// queueHold says why the review queue cannot start its next review now, or "" when it
+// can: reviews run one at a time, so it waits for any review agent that is starting,
+// working or waiting for you, then for queueSettle, and holds under the spending guard.
+func (m model) queueHold() string {
+	switch {
+	case m.refreshed.IsZero():
+		return "loading"
+	case m.paused:
+		return "held by the spending guard"
+	}
+	for _, p := range m.review {
+		if m.inflight[p.Key()] {
+			return "starting " + agents.Name(p)
+		}
+	}
+	for _, a := range m.agents {
+		if agents.IsReview(a.Name) && (a.Status == "working" || a.Status == "blocked") {
+			return "waiting for " + a.Name + " (" + a.Status + ")"
+		}
+	}
+	if wait := time.Until(m.queueAfter); wait > 0 {
+		return fmt.Sprintf("next in %ds", int(wait.Seconds())+1)
+	}
+	return ""
+}
+
+// runQueue starts the next queued review when queueHold allows it. Queued PRs that were
+// merged, closed or no longer need a review leave the queue with an Activity line.
+func (m *model) runQueue() tea.Cmd {
+	if len(m.queue) == 0 || m.queueHold() != "" {
+		return nil
+	}
+	byKey := map[string]github.PR{}
+	for _, p := range m.review {
+		byKey[p.Key()] = p
+	}
+	defer m.save("review queue", m.queue.Save, "")
+	for len(m.queue) > 0 {
+		key := m.queue[0]
+		m.queue = m.queue[1:]
+		p, ok := byKey[key]
+		if !ok {
+			m.addEvents(Event{time.Now(), EventInfo, key + " left the review queue: merged or closed"})
+			continue
+		}
+		if !p.Status.Actionable() {
+			m.addEvents(Event{time.Now(), EventInfo, ref(p) + " left the review queue: " + p.Status.Label()})
+			continue
+		}
+		name, _, live := m.agentFor(p)
+		note := fmt.Sprintf("review queue started %s (%d left)", name, len(m.queue))
+		var cmd tea.Cmd
+		switch {
+		case !live:
+			cmd = m.startCmd(p, note)
+		case p.Status == github.StatusReRequested:
+			cmd = m.followUpCmd(p, name, note)
+		default: // an idle agent from an earlier session: hand it the review
+			dir, _, _ := m.cloneFor(p.Repo) // a missing clone only leaves {{.Dir}} empty
+			prompt, err := m.prompts.Start(p, dir, m.modeFor(p))
+			if err != nil {
+				return func() tea.Msg { return dispatchMsg{key: key, err: err} }
+			}
+			cmd = m.promptCmd(key, name, prompt, note)
+		}
+		m.inflight[key] = true
+		return cmd
+	}
+	return nil
+}
+
+// toggleQueue adds the selected review PR to the end of the review queue, or takes it out.
+func (m model) toggleQueue() model {
+	it := m.selectedItem()
+	if it == nil || it.header {
+		return m
+	}
+	if it.pr == nil || it.pr.Mine {
+		m.setStatus("the queue is for PRs you review; enter starts an agent here", false)
+		return m
+	}
+	p := *it.pr
+	for i, k := range m.queue {
+		if k == p.Key() {
+			m.queue = append(m.queue[:i:i], m.queue[i+1:]...)
+			m.save("review queue", m.queue.Save, fmt.Sprintf("took #%d out of the review queue", p.Number))
+			return m
+		}
+	}
+	if !p.Status.Actionable() {
+		m.setStatus(fmt.Sprintf("#%d is %s: nothing for an agent to do", p.Number, p.Status.Label()), false)
+		return m
+	}
+	m.queue = append(m.queue, p.Key())
+	m.save("review queue", m.queue.Save, fmt.Sprintf("queued #%d for review (%d in queue)", p.Number, len(m.queue)))
+	return m
+}
+
+// queuePos is the PR's 1-based place in the review queue, or 0 when it is not queued.
+func (m model) queuePos(key string) int {
+	for i, k := range m.queue {
+		if k == key {
+			return i + 1
+		}
+	}
+	return 0
 }
 
 func (m model) activate() (model, tea.Cmd) {
@@ -767,7 +986,7 @@ func (m model) toggleWatch() model {
 		m.watches[p.Key()] = agents.Baseline(*p)
 		what := "new review feedback"
 		if !p.Mine {
-			what = "new commits"
+			what = "a re-request"
 		}
 		m.setStatus(fmt.Sprintf("watching #%d for %s", p.Number, what), false)
 	}
@@ -842,6 +1061,7 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 			m.login, m.mine, m.review, m.issues = msg.snap.Login, msg.snap.Mine, msg.snap.Review, msg.snap.Issues
 		}
 		m.refreshed = time.Now()
+		m.pruneModes()
 		// The list refreshes every minute; watchers act at most every watchGap, so
 		// agents are woken once per batch of feedback instead of per comment.
 		if m.agents != nil && time.Since(m.watchedAt) >= m.cfg.WatchGap {
@@ -876,6 +1096,7 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 				m.tail, m.tailFor = nil, ""
 			}
 		}
+		cmds = append(cmds, m.runQueue()) // before the return, which copies m
 		return m, tea.Batch(append(cmds, m.tailCmd())...)
 
 	case tailMsg:
@@ -926,9 +1147,17 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 		return m, tea.Batch(m.fetchLimits(), m.tick(msg))
 	case statsTickMsg:
 		return m, tea.Batch(m.fetchStats(), m.tick(msg))
+	case releaseTickMsg:
+		return m, tea.Batch(m.fetchRelease(), m.tick(msg))
+	case releaseMsg:
+		if msg.tag != m.latest && newerRelease(m.cfg.Version, msg.tag) {
+			m.latest = msg.tag
+			m.addEvents(Event{time.Now(), EventGood, fmt.Sprintf("cutie %s is out (you have %s): %s", msg.tag, m.cfg.Version, updateHint(m.cfg.ReleaseBuild))})
+		}
 
 	case dispatchMsg:
 		delete(m.inflight, msg.key)
+		m.queueAfter = time.Now().Add(queueSettle)
 		if msg.err != nil {
 			m.setStatus(msg.err.Error(), true)
 		} else {
@@ -1097,6 +1326,10 @@ func (m model) updateKey(msg tea.KeyMsg) (model, tea.Cmd) {
 		}
 	case "w":
 		m = m.toggleWatch()
+	case "m":
+		return m.toggleMode()
+	case "a":
+		m = m.toggleQueue()
 	case "o":
 		if w, ok := m.selectedWork(); ok {
 			if err := m.be.Open(w.url); err != nil {
@@ -1166,7 +1399,7 @@ func (m model) updateKey(msg tea.KeyMsg) (model, tea.Cmd) {
 var newProgram = tea.NewProgram
 
 // Run shows the dashboard until the user quits.
-func Run(cfg config.Config, ps agents.Prompts, w state.Watches, s state.Sizes) error {
-	_, err := newProgram(newModel(cfg, ps, w, s), tea.WithAltScreen(), tea.WithMouseCellMotion()).Run()
+func Run(cfg config.Config, ps agents.Prompts, w state.Watches, q state.Queue, md state.Modes, s state.Sizes) error {
+	_, err := newProgram(newModel(cfg, ps, w, q, md, s), tea.WithAltScreen(), tea.WithMouseCellMotion()).Run()
 	return err
 }

@@ -68,13 +68,27 @@ func TestFakeReportsSetupFailures(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := &recorder{TB: t}
-	f := NewFake(r, notADir, "tool", Rule{Match: "x"})
-	if r.fatals != 6 { // folder, script, and the rule's 4 files
-		t.Fatalf("fatals = %d, want 6", r.fatals)
+	f := NewFake(r, notADir, "tool", Rule{Match: "x", Once: true})
+	if r.fatals != 7 { // folder, script, the rule's 4 files and its once marker
+		t.Fatalf("fatals = %d, want 7", r.fatals)
 	}
 	f.Calls()
-	if r.fatals != 7 { // unreadable log
-		t.Fatalf("fatals = %d, want 7", r.fatals)
+	if r.fatals != 8 { // unreadable log
+		t.Fatalf("fatals = %d, want 8", r.fatals)
+	}
+}
+
+func TestOnceRuleAnswersOnlyTheFirstMatch(t *testing.T) {
+	bin := BinDir(t)
+	f := NewFake(t, bin, "tool", Rule{Match: "list", Stdout: "first", Once: true}, Rule{Match: "list", Stdout: "later"})
+	for _, want := range []string{"first", "later", "later"} {
+		if out, _ := exec.Command(filepath.Join(bin, "tool"), "list").Output(); string(out) != want {
+			t.Fatalf("got %q, want %q", out, want)
+		}
+	}
+	f.SetRules(Rule{Match: "list", Stdout: "again", Once: true})
+	if out, _ := exec.Command(filepath.Join(bin, "tool"), "list").Output(); string(out) != "again" {
+		t.Fatalf("new rules start unused: %q", out)
 	}
 }
 

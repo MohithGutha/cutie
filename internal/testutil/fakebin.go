@@ -12,11 +12,14 @@ import (
 
 // Rule is one canned answer of a fake command: the first rule whose Match occurs in
 // the command's arguments (joined by spaces) answers. An empty Match matches anything.
+// A Once rule answers only the first call it matches; later calls fall through to the
+// rules after it, so a fake can answer the same command differently over time.
 type Rule struct {
 	Match  string
 	Stdout string
 	Stderr string
 	Exit   int
+	Once   bool
 }
 
 // Fake is a stand-in executable on PATH that records every call and answers from rules.
@@ -34,7 +37,8 @@ for a in "$@"; do printf '%%s\037' "$a"; done >> "$d/log"
 printf '\036' >> "$d/log"
 i=0
 while [ -f "$d/pat$i" ]; do
-  if printf '%%s\n' "$*" | grep -qF -e "$(cat "$d/pat$i")"; then
+  if [ ! -f "$d/used$i" ] && printf '%%s\n' "$*" | grep -qF -e "$(cat "$d/pat$i")"; then
+    if [ -f "$d/once$i" ]; then : > "$d/used$i"; fi
     cat "$d/out$i"
     cat "$d/err$i" >&2
     exit "$(cat "$d/code$i")"
@@ -72,13 +76,20 @@ func NewFake(t testing.TB, binDir, name string, rules ...Rule) *Fake {
 // SetRules replaces the fake's rules; calls logged so far are kept.
 func (f *Fake) SetRules(rules ...Rule) {
 	f.t.Helper()
-	old, _ := filepath.Glob(filepath.Join(f.dir, "pat*"))
-	for _, p := range old {
-		os.Remove(p)
+	for _, pattern := range []string{"pat*", "once*", "used*"} {
+		old, _ := filepath.Glob(filepath.Join(f.dir, pattern))
+		for _, p := range old {
+			os.Remove(p)
+		}
 	}
 	for i, r := range rules {
 		for ext, body := range map[string]string{"pat": r.Match, "out": r.Stdout, "err": r.Stderr, "code": fmt.Sprint(r.Exit)} {
 			if err := os.WriteFile(filepath.Join(f.dir, fmt.Sprintf("%s%d", ext, i)), []byte(body), 0o644); err != nil {
+				f.t.Fatal(err)
+			}
+		}
+		if r.Once {
+			if err := os.WriteFile(filepath.Join(f.dir, fmt.Sprintf("once%d", i)), nil, 0o644); err != nil {
 				f.t.Fatal(err)
 			}
 		}

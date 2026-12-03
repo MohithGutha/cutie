@@ -1,0 +1,230 @@
+package ui
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/rohansharmasitoula/cutie/internal/agents"
+	"github.com/rohansharmasitoula/cutie/internal/config"
+	"github.com/rohansharmasitoula/cutie/internal/github"
+	"github.com/rohansharmasitoula/cutie/internal/herdr"
+	"github.com/rohansharmasitoula/cutie/internal/omp"
+	"github.com/rohansharmasitoula/cutie/internal/state"
+)
+
+// reviewPR is a PR you review in acme/<repo>, in status st.
+func reviewPR(repo string, n int, st github.Status) github.PR {
+	return github.PR{Repo: "acme/" + repo, RepoName: repo, Number: n, Author: "bob", Status: st, HeadOID: "h1",
+		URL: "https://github.com/acme/" + repo + "/pull/" + string(rune('0'+n)), Branch: "b", Base: "main", MyLastReview: t0}
+}
+
+func queueModel(t *testing.T) (model, *fakeBackend) {
+	t.Helper()
+	root := t.TempDir()
+	gitClone(t, root, "api")
+	m, fb := newTestModel(t, config.Config{Folders: folders(root), AgentKind: "claude", Guard: 0.85})
+	m.refreshed = time.Now()
+	return m, fb
+}
+
+func TestQueueHold(t *testing.T) {
+	m, _ := queueModel(t)
+	p := reviewPR("api", 5, github.StatusToReview)
+	m.review = []github.PR{p}
+	if h := m.queueHold(); h != "" {
+		t.Fatalf("nothing in the way: %q", h)
+	}
+	cases := []struct {
+		name string
+		set  func(m *model)
+		want string
+	}{
+		{"before the first refresh", func(m *model) { m.refreshed = time.Time{} }, "loading"},
+		{"spending guard", func(m *model) { m.paused = true }, "held by the spending guard"},
+		{"a review starting", func(m *model) { m.inflight[p.Key()] = true }, "starting rev-acme-api-5"},
+		{"a review working", func(m *model) { m.agents = []herdr.Agent{{Name: "rev-acme-web-1", Status: "working"}} }, "waiting for rev-acme-web-1 (working)"},
+		{"a review waiting for you", func(m *model) { m.agents = []herdr.Agent{{Name: "rev-acme-web-1", Status: "blocked"}} }, "waiting for rev-acme-web-1 (blocked)"},
+		{"settling after a start", func(m *model) { m.queueAfter = time.Now().Add(9 * time.Second) }, "next in 9s"},
+	}
+	for _, c := range cases {
+		mm := m
+		mm.inflight = map[string]bool{}
+		c.set(&mm)
+		if h := mm.queueHold(); !strings.HasPrefix(h, strings.TrimSuffix(c.want, "9s")) {
+			t.Errorf("%s: %q, want %q", c.name, h, c.want)
+		}
+	}
+	// Agents that are not reviews, or reviews that are idle, do not hold the queue.
+	m.agents = []herdr.Agent{{Name: "fix-acme-api-1", Status: "working"}, {Name: "rev-acme-web-1", Status: "idle"}}
+	if h := m.queueHold(); h != "" {
+		t.Fatalf("fix agents and idle reviews: %q", h)
+	}
+}
+
+func TestRunQueueStartsOneReviewAtATime(t *testing.T) {
+	m, fb := queueModel(t)
+	first, second := reviewPR("api", 5, github.StatusToReview), reviewPR("api", 6, github.StatusToReview)
+	m.review = []github.PR{first, second}
+	m.queue = state.Queue{"acme/gone#1", "acme/api#7", first.Key(), second.Key()}
+	m.review = append(m.review, reviewPR("api", 7, github.StatusReviewed))
+
+	cmd := m.runQueue()
+	if cmd == nil {
+		t.Fatal("the next review starts")
+	}
+	cmd()
+	if len(fb.starts) != 1 || fb.starts[0].agent != "rev-acme-api-5" || !strings.Contains(fb.starts[0].prompt, "Copilot:") {
+		t.Fatalf("starts %+v", fb.starts)
+	}
+	if len(m.queue) != 1 || m.queue[0] != second.Key() || !m.inflight[first.Key()] {
+		t.Fatalf("queue %v inflight %v", m.queue, m.inflight)
+	}
+	events := eventTexts(m)
+	for _, want := range []string{"acme/gone#1 left the review queue: merged or closed", "api #7 left the review queue: reviewed"} {
+		if !strings.Contains(events, want) {
+			t.Errorf("events lack %q:\n%s", want, events)
+		}
+	}
+	if m.runQueue() != nil {
+		t.Fatal("the next waits while the first is starting")
+	}
+
+	// Everything left in the queue is gone: nothing starts and the queue empties.
+	m.inflight = map[string]bool{}
+	m.queue = state.Queue{"acme/gone#2"}
+	if m.runQueue() != nil || len(m.queue) != 0 {
+		t.Fatalf("queue %v", m.queue)
+	}
+	if m.runQueue() != nil {
+		t.Fatal("an empty queue does nothing")
+	}
+}
+
+func TestRunQueueUsesALiveAgent(t *testing.T) {
+	m, fb := queueModel(t)
+	again, fresh := reviewPR("api", 5, github.StatusReRequested), reviewPR("api", 6, github.StatusToReview)
+	m.review = []github.PR{again, fresh}
+	m.byName = map[string]herdr.Agent{"rev-acme-api-5": {Name: "rev-acme-api-5", Status: "idle"}, "rev-acme-api-6": {Name: "rev-acme-api-6", Status: "idle"}}
+	m.modes = state.Modes{again.Key(): "autopilot"} // fresh stays on copilot
+
+	m.queue = state.Queue{again.Key()}
+	m.runQueue()()
+	if len(fb.prompts) != 1 || !strings.Contains(fb.texts[0], "asked for another review") || !strings.Contains(fb.texts[0], "Autopilot:") {
+		t.Fatalf("a re-request gets the follow-up: %q", fb.texts)
+	}
+
+	m.inflight = map[string]bool{}
+	m.queue = state.Queue{fresh.Key()}
+	m.runQueue()()
+	if len(fb.prompts) != 2 || !strings.HasPrefix(fb.texts[1], "Review the pull request") || !strings.Contains(fb.texts[1], "Copilot:") || len(fb.starts) != 0 {
+		t.Fatalf("an idle agent from an earlier session gets the review: %q", fb.texts)
+	}
+
+	// A review prompt that fails to render is reported for that PR.
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "review-start.md"), []byte("{{.Posting}} {{.Nope}}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ps, err := agents.LoadPrompts(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.prompts = ps
+	m.inflight = map[string]bool{}
+	m.queue = state.Queue{fresh.Key()}
+	msg := m.runQueue()().(dispatchMsg)
+	if msg.key != fresh.Key() || msg.err == nil {
+		t.Fatalf("msg %+v", msg)
+	}
+}
+
+func TestQueueKey(t *testing.T) {
+	m, _ := fixture(t)
+	m.review = append(m.review, reviewPR("api", 6, github.StatusReviewed))
+	m = keys(t, m, "2")
+	m = keys(t, cursorTo(t, m, isPR(5)), "a")
+	if len(m.queue) != 1 || m.queue[0] != "acme/api#5" || m.status != "queued #5 for review (1 in queue)" {
+		t.Fatalf("queue %v status %q", m.queue, m.status)
+	}
+	if m = keys(t, m, "a"); len(m.queue) != 0 || m.status != "took #5 out of the review queue" {
+		t.Fatalf("again takes it out: %v %q", m.queue, m.status)
+	}
+	if m = keys(t, cursorTo(t, m, isPR(6)), "a"); len(m.queue) != 0 || m.status != "#6 is reviewed: nothing for an agent to do" {
+		t.Fatalf("not actionable: %v %q", m.queue, m.status)
+	}
+	m.status = ""
+	if m = keys(t, cursorTo(t, m, isHeader("acme/api")), "a"); m.status != "" || len(m.queue) != 0 {
+		t.Fatal("a on a header does nothing")
+	}
+	m = keys(t, m, "1")
+	if m = keys(t, cursorTo(t, m, isPR(1)), "a"); m.status != "the queue is for PRs you review; enter starts an agent here" {
+		t.Fatalf("your own PR: %q", m.status)
+	}
+	m = keys(t, m, "3")
+	if m = keys(t, cursorTo(t, m, isIssue(3)), "a"); m.status != "the queue is for PRs you review; enter starts an agent here" {
+		t.Fatalf("an issue: %q", m.status)
+	}
+	m.filter = "nothing matches this"
+	if m = keys(t, m, "a"); len(m.queue) != 0 {
+		t.Fatal("no row, nothing queued")
+	}
+}
+
+// A watcher on a PR you review sends a re-request to the queue instead of starting an
+// agent, once per re-request.
+func TestWatcherQueuesReRequests(t *testing.T) {
+	m, fb := queueModel(t)
+	p := reviewPR("api", 5, github.StatusReRequested)
+	m.review = []github.PR{p}
+	m.watches[p.Key()] = ""
+	runCmds(t, &m)
+	if len(fb.starts) != 0 || len(m.queue) != 1 || m.watches[p.Key()] != agents.Baseline(p) {
+		t.Fatalf("starts %d queue %v watch %q", len(fb.starts), m.queue, m.watches[p.Key()])
+	}
+	events := eventTexts(m)
+	if !strings.Contains(events, "watcher queued api #5 (1 in queue)") || !strings.Contains(events, "watchers checked 1 PR(s) · 1 sent to the review queue") {
+		t.Fatalf("events:\n%s", events)
+	}
+	// Re-requested again while still queued: it keeps its place.
+	m.watches[p.Key()] = ""
+	runCmds(t, &m)
+	if len(m.queue) != 1 {
+		t.Fatalf("queued twice: %v", m.queue)
+	}
+}
+
+func eventTexts(m model) string {
+	var l []string
+	for _, e := range m.events {
+		l = append(l, e.Text)
+	}
+	return strings.Join(l, "\n")
+}
+
+// Every agent refresh gives the queue a chance to start its next review, and each start
+// or prompt makes it wait queueSettle before the next, so the new agent shows as working.
+func TestTheQueueRunsOnAgentRefreshesAndSettles(t *testing.T) {
+	m, fb := queueModel(t)
+	p := reviewPR("api", 5, github.StatusToReview)
+	m.review = []github.PR{p}
+	m.queue = state.Queue{p.Key()}
+	m = feed(t, m, agentsMsg{})
+	if len(fb.starts) != 1 || fb.starts[0].agent != "rev-acme-api-5" || len(m.queue) != 0 {
+		t.Fatalf("starts %+v queue %v", fb.starts, m.queue)
+	}
+	if h := m.queueHold(); h != "next in 15s" {
+		t.Fatalf("after the start: %q", h)
+	}
+}
+
+// With several Claude accounts, the guard follows the one with the most room left.
+func TestTheGuardFollowsTheRoomiestAccount(t *testing.T) {
+	m, _ := fixture(t)
+	m, _ = send(m, limitsMsg{limits: []omp.Limit{{Window: "5h", Used: 0.95}, {Window: "5h", Used: 0.30}, {Window: "5h", Used: 0.90}}})
+	if l, _ := m.fiveHour(); m.paused || l.Used != 0.30 {
+		t.Fatalf("paused %v window %v", m.paused, l.Used)
+	}
+}

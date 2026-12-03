@@ -170,3 +170,15 @@ func TestClaudeCodeUsageSource(t *testing.T) {
 		t.Fatal("no logs folder: the usage source reports why")
 	}
 }
+
+func TestLiveBackendLooksUpCutiesLatestRelease(t *testing.T) {
+	testutil.Isolate(t)
+	gh := testutil.NewFake(t, testutil.BinDir(t), "gh", testutil.Rule{Match: "releases/latest", Stdout: "v0.3.0\n"})
+	be := newBackend(config.Config{Folders: folders(t.TempDir()), Spend: config.SpendNone})
+	if tag, err := be.LatestRelease(); err != nil || tag != "v0.3.0" {
+		t.Fatalf("tag %q %v", tag, err)
+	}
+	if len(gh.CallsWith("repos/"+cutieRepo+"/releases/latest")) != 1 {
+		t.Fatalf("calls %q", gh.Calls())
+	}
+}

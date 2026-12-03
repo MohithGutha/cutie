@@ -111,7 +111,7 @@ func TestDetailStates(t *testing.T) {
 		{Name: "e2e", State: github.CheckPending}, {Name: "docs", State: github.CheckSkip}}
 	p.Reviewers = []github.Reviewer{{Login: "ann", State: "APPROVED"}, {Login: "bob", State: "CHANGES_REQUESTED"},
 		{Login: "cy", State: "COMMENTED"}, {Login: "dee", State: "REQUESTED"}, {Login: "eve", State: "DISMISSED"}}
-	p.Threads = []github.Thread{{Author: "bob", Path: "a.go", Line: 3, Body: "why\nthis?"}, {Author: "ann", Path: "b.go", Replied: true}}
+	p.Threads = []github.Thread{{Author: "bob", Path: "a.go", Line: 3, Body: "why\nthis?"}, {Author: "ann", Path: "b.go", OnReviewer: true}}
 	m.watches[p.Key()] = ""
 	m.tail, m.tailFor = []string{"running tests"}, "fix-acme-api-1"
 	m = cursorTo(t, m, isPR(1))
@@ -121,7 +121,7 @@ func TestDetailStates(t *testing.T) {
 	}
 	mustHave(t, "PR detail", lines(l), "feat → main", "changes requested", "last push", "◉ watching",
 		"Checks ✓ 1  ✗ 1  • 1  lint", "Reviewers ann ✓ · bob ✗ · cy 💬 · dee ⏳ · eve –", "Agent fix-acme-api-1 ● working · $1.50", "› running tests",
-		"Unresolved threads (2) · 1 replied by @me, waiting on the reviewer", "a.go:3", "“why this?”", "↩ ann")
+		"Unresolved threads (2) · 1 waiting on the reviewer (replied or re-requested)", "a.go:3", "“why this?”", "↩ ann")
 
 	m.byName = map[string]herdr.Agent{}
 	m.inflight[p.Key()] = true

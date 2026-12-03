@@ -27,8 +27,13 @@ func Name(p github.PR) string {
 	if p.Mine {
 		return name("fix", p.Repo, p.Number)
 	}
-	return name("rev", p.Repo, p.Number)
+	return name(reviewPrefix, p.Repo, p.Number)
 }
+
+const reviewPrefix = "rev"
+
+// IsReview reports whether a herdr agent name is one cutie gave a review agent.
+func IsReview(agentName string) bool { return strings.HasPrefix(agentName, reviewPrefix+"-") }
 
 // IssueName is the herdr agent name for an issue, e.g. "iss-acme-my-service-7".
 func IssueName(i github.Issue) string { return name("iss", i.Repo, i.Number) }
@@ -63,7 +68,9 @@ func TabLabel(p github.PR) string {
 // IssueTabLabel is the herdr tab label used for an issue inside its repo workspace.
 func IssueTabLabel(i github.Issue) string { return fmt.Sprintf("issue #%d", i.Number) }
 
-// Baseline is the value a watcher compares against to detect new activity.
+// Baseline is the value a watcher compares against to detect new activity. For a PR
+// you review it marks a re-request: your last review's time while GitHub asks you to
+// review again, else empty. Each review you submit gives the next re-request a new value.
 func Baseline(p github.PR) string {
 	if p.Mine {
 		if p.LastFeedback.IsZero() {
@@ -71,17 +78,20 @@ func Baseline(p github.PR) string {
 		}
 		return p.LastFeedback.UTC().Format(time.RFC3339)
 	}
-	return p.HeadOID
+	if p.Status != github.StatusReRequested {
+		return ""
+	}
+	return p.MyLastReview.UTC().Format(time.RFC3339)
 }
 
 // Triggered reports whether the PR has activity newer than the watch baseline:
-// new reviewer feedback on your PR, or new commits on a PR you review.
+// new reviewer feedback on your PR, or a new re-request on a PR you review.
 func Triggered(p github.PR, baseline string) bool {
 	cur := Baseline(p)
 	if p.Mine {
 		return cur != "" && cur > baseline // RFC3339 UTC strings sort chronologically
 	}
-	return cur != baseline
+	return cur != "" && cur != baseline
 }
 
 //go:embed prompts/*.md
@@ -98,10 +108,36 @@ type Prompts struct {
 }
 
 // PromptData is what a PR prompt template can use, e.g. {{.URL}} or {{.Branch}}.
+// Posting is the review mode's rule on posting to GitHub, for the review prompts.
 type PromptData struct {
-	URL, Repo, Branch, Base, Author, HeadShort string
-	Dir                                        string // the clone; "" when none was found
-	Number                                     int
+	URL, Repo, Branch, Base, Author, HeadShort, Posting string
+	Dir                                                 string // the clone; "" when none was found
+	Number                                              int
+}
+
+// ReviewMode is how a review agent treats GitHub, chosen per PR: copilot drafts and
+// waits for your approval, autopilot acts by itself.
+type ReviewMode string
+
+const (
+	Copilot   ReviewMode = "copilot"
+	Autopilot ReviewMode = "autopilot"
+)
+
+// Posting is the instruction a review prompt carries as {{.Posting}}: whether the agent
+// posts the review and opens the follow-up issues its reviewer calls for by itself, or
+// waits for your approval first. What to post and where is the reviewer's call.
+func (r ReviewMode) Posting() string {
+	if r == Autopilot {
+		return "Autopilot: act without waiting for me. Post the review to GitHub with `gh` with the verdict the reviewer gives (approve, request changes or comment), and open the follow-up issues the reviewer calls for, in the repos it names. Then report here what you posted and the issues you opened."
+	}
+	return "Copilot: draft the review, the reviewer's verdict and the follow-up issues it calls for here, and wait for my approval. Post the review and open the issues with `gh` only after I approve them in this pane, with any edits I ask for."
+}
+
+// ModeChange is sent to a PR's live review agent, working or idle, when you switch its
+// mode, so the switch also applies to a review in progress.
+func ModeChange(r ReviewMode) string {
+	return "The review mode for this PR changed; this replaces the earlier posting instructions. " + r.Posting()
 }
 
 // IssueData is what the issue prompt template can use, e.g. {{.URL}} or {{.Title}}.
@@ -111,17 +147,26 @@ type IssueData struct {
 	Number                   int
 }
 
-// LoadPrompts reads the built-in templates, replacing any that dir overrides.
+// LoadPrompts reads the built-in templates, replacing any that dir overrides. An empty
+// dir means built-ins only, as demo mode uses.
 func LoadPrompts(dir string) (Prompts, error) {
 	ps := Prompts{t: map[string]*template.Template{}}
 	for _, name := range promptNames {
 		file := name + ".md"
-		src, err := os.ReadFile(filepath.Join(dir, file))
+		src, err := []byte(nil), fs.ErrNotExist
+		if dir != "" {
+			src, err = os.ReadFile(filepath.Join(dir, file))
+		}
 		if errors.Is(err, fs.ErrNotExist) {
 			src, err = defaultPrompts.ReadFile("prompts/" + file)
 		}
 		if err != nil {
 			return ps, err
+		}
+		// Review prompts must carry the mode's posting rule, or autopilot and copilot
+		// would both get whatever the file says about posting.
+		if strings.HasPrefix(name, "review-") && !strings.Contains(string(src), "{{.Posting}}") {
+			return ps, fmt.Errorf("prompt %s: must contain {{.Posting}}, the review mode's rule on posting to GitHub (replace any \"do not post\" sentence with it)", filepath.Join(dir, file))
 		}
 		t, err := template.New(name).Option("missingkey=error").Parse(strings.TrimSpace(string(src)))
 		if err != nil {
@@ -132,15 +177,18 @@ func LoadPrompts(dir string) (Prompts, error) {
 	return ps, nil
 }
 
-// Start is the first message to a new agent for the PR whose clone is at dir.
-func (ps Prompts) Start(p github.PR, dir string) (string, error) { return ps.render(p, dir, "start") }
-
-// FollowUp is what a watcher sends the PR's existing agent when new activity arrives.
-func (ps Prompts) FollowUp(p github.PR, dir string) (string, error) {
-	return ps.render(p, dir, "followup")
+// Start is the first message to a new agent for the PR whose clone is at dir; mode
+// applies to reviews.
+func (ps Prompts) Start(p github.PR, dir string, mode ReviewMode) (string, error) {
+	return ps.render(p, dir, "start", mode)
 }
 
-func (ps Prompts) render(p github.PR, dir, stage string) (string, error) {
+// FollowUp is what a watcher sends the PR's existing agent when new activity arrives.
+func (ps Prompts) FollowUp(p github.PR, dir string, mode ReviewMode) (string, error) {
+	return ps.render(p, dir, "followup", mode)
+}
+
+func (ps Prompts) render(p github.PR, dir, stage string, mode ReviewMode) (string, error) {
 	side := "review"
 	if p.Mine {
 		side = "fix"
@@ -151,6 +199,7 @@ func (ps Prompts) render(p github.PR, dir, stage string) (string, error) {
 	}
 	return ps.execute(side+"-"+stage, PromptData{
 		URL: p.URL, Repo: p.Repo, Branch: p.Branch, Base: p.Base, Author: p.Author, HeadShort: head, Dir: dir, Number: p.Number,
+		Posting: mode.Posting(),
 	})
 }
 

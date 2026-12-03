@@ -1,3 +1,4 @@
 /cutie
 *.test
 coverage.out
+dist/
