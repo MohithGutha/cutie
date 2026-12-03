@@ -857,7 +857,9 @@ func (m *model) runQueue() tea.Cmd {
 	for _, p := range m.review {
 		byKey[p.Key()] = p
 	}
-	defer m.save("review queue", m.queue.Save, "")
+	// Save the queue as it is on return: a deferred m.queue.Save would bind the queue
+	// before the loop takes the started PR off it.
+	defer func() { m.save("review queue", m.queue.Save, "") }()
 	for len(m.queue) > 0 {
 		key := m.queue[0]
 		m.queue = m.queue[1:]

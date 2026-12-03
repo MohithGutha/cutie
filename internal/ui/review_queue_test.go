@@ -82,6 +82,10 @@ func TestRunQueueStartsOneReviewAtATime(t *testing.T) {
 	if len(m.queue) != 1 || m.queue[0] != second.Key() || !m.inflight[first.Key()] {
 		t.Fatalf("queue %v inflight %v", m.queue, m.inflight)
 	}
+	// What is saved is the queue after the start, so a restart does not start it again.
+	if saved, _ := state.LoadQueue(); len(saved) != 1 || saved[0] != second.Key() {
+		t.Fatalf("saved queue %v", saved)
+	}
 	events := eventTexts(m)
 	for _, want := range []string{"acme/gone#1 left the review queue: merged or closed", "api #7 left the review queue: reviewed"} {
 		if !strings.Contains(events, want) {
@@ -97,6 +101,9 @@ func TestRunQueueStartsOneReviewAtATime(t *testing.T) {
 	m.queue = state.Queue{"acme/gone#2"}
 	if m.runQueue() != nil || len(m.queue) != 0 {
 		t.Fatalf("queue %v", m.queue)
+	}
+	if saved, _ := state.LoadQueue(); len(saved) != 0 {
+		t.Fatalf("saved queue %v", saved)
 	}
 	if m.runQueue() != nil {
 		t.Fatal("an empty queue does nothing")
