@@ -1,1 +1,1 @@
-New review feedback arrived on {{.URL}}. Address the new unresolved threads and comments on branch {{.Branch}} with the same rules: commit locally, draft replies, do not push or post anything to GitHub.
+New review feedback arrived on {{.URL}}. Address the new unresolved threads and comments on branch {{.Branch}} with the same rules: run the repo's checks, commit locally, draft replies, do not push or post anything to GitHub. Report back with what changed and the drafted replies.

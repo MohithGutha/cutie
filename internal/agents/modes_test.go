@@ -39,7 +39,8 @@ func TestReviewModesSetThePostingRule(t *testing.T) {
 	for _, mode := range []ReviewMode{Copilot, Autopilot} {
 		start, _ := ps.Start(rev, "", mode)
 		follow, _ := ps.FollowUp(rev, "", mode)
-		if !strings.HasSuffix(start, mode.Posting()) || !strings.HasSuffix(follow, mode.Posting()) {
+		// review-start ends with the repo's instructions line, after the rule.
+		if !strings.Contains(start, mode.Posting()) || !strings.HasSuffix(follow, mode.Posting()) {
 			t.Errorf("%s: review prompts lack the rule:\n%s\n%s", mode, start, follow)
 		}
 	}

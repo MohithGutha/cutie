@@ -124,7 +124,7 @@ A clone is found by its git remotes first (any remote, so a fork's clone serves 
 
 ### Prompts
 
-cutie sends an agent one of five messages. The built-in ones work with any agent: they ask it to read the PR or issue with `gh`, then fix, review or build it. Fix and issue agents commit locally and **never push or post to GitHub**; review agents post only as the review mode allows (see below).
+cutie sends an agent one of five messages. The built-in ones work with any agent: they ask it to read the PR or issue with `gh`, then fix, review or build it. Fix and issue agents commit locally and **never push or post to GitHub**; review agents post only as the review mode allows (see below). The start messages also give the clone's path, and end by telling the agent to follow the agent instructions (`CLAUDE.md`, `AGENTS.md`) of the repo, or of the folder it started in, where they differ, so a repo or workspace that forbids committing or posting without approval wins over these defaults, autopilot included.
 
 To use your own, put a file with the same name in `~/Library/Application Support/cutie/prompts/` (macOS) or `~/.config/cutie/prompts/` (Linux), or in the folder set by `prompts.dir`:
 
