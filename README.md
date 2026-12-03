@@ -56,7 +56,7 @@ Or download a binary for macOS or Linux (Intel or ARM) from [Releases](https://g
 
 ### Updating
 
-cutie checks for a newer release when it starts and every 12 hours. When there is one, the top bar shows `⬆ vX.Y.Z available`, and the Activity panel and `?` help show the command that updates your copy: `go install github.com/rohansharmasitoula/cutie@latest`, or the release page if you downloaded a binary. `cutie --version` shows what you have.
+This fork follows upstream cutie's releases. It checks for a newer one when it starts and every 12 hours. When there is one, the top bar shows `⬆ upstream vX.Y.Z`, and the Activity panel and `?` help say to merge it into the fork: `git fetch upstream && git merge upstream/main`. It never suggests installing upstream's release, which would replace the fork. `updates.check = false` turns the check off, and then cutie makes no release call at all. `cutie --version` shows what you have.
 
 To hear about new versions, open the repo on GitHub and choose **Watch → Custom → Releases**. Each release lists its changes, and [CHANGELOG.md](CHANGELOG.md) keeps the full history, including what's merged but not released yet.
 
@@ -96,6 +96,7 @@ cutie reads `config.toml` from its folder (`~/Library/Application Support/cutie/
 | `usage.spend` | `"omp"` | Where the 24h panel and each agent's usage come from: `"omp"` (dollars, for omp sessions), `"claude-code"` (tokens, read from Claude Code's logs in `~/.claude/projects` or `$CLAUDE_CONFIG_DIR/projects`) or `"none"` |
 | `reviews.autopilot` | `false` | Let `m` switch a PR you review to autopilot, whose agent posts the review and opens follow-up issues without asking you |
 | `agents.max_running` | `4` | Watchers start no new agent on your PRs while this many of cutie's agents are running; `0` means no cap. Agents you opened yourself don't count, and the review queue runs one review at a time on its own |
+| `updates.check` | `true` | Look up upstream cutie's latest release when cutie starts and every 12 hours, and say when there is a newer one to merge into the fork; `false` makes no release call |
 
 #### Folders
 

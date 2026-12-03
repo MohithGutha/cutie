@@ -19,28 +19,28 @@ import (
 )
 
 type Config struct {
-	Folders    []Folder      // where clones live, searched in order; never empty after Load
-	AgentArgs  []string      // extra arguments for every agent, unless its folder sets its own
-	Interval   time.Duration // GitHub refresh interval
-	Owners     []string      // only PRs and issues of these users or orgs; empty: all
-	NotOwners  []string      // never these users or orgs
-	NotRepos   []string      // never these repos, as owner/name
-	Guard      float64       // pause watchers when the 5 hour Claude window passes this fraction
-	WatchGap   time.Duration // minimum time between watcher runs
-	AgentKind  string        // herdr agent kind started for PRs: omp, claude, codex, …
-	PromptsDir string        // folder whose prompt files replace the built-in ones
-	Limits     string        // where the 5 hour and 7 day bars come from: LimitsOmp or LimitsNone
-	Spend      string        // where 24h usage and agent usage come from: SpendOmp, SpendClaudeCode or SpendNone
-	MaxAgents  int           // watchers start no agent while cutie's own agents number this many; 0: no cap
-	Autopilot  bool          // reviews.autopilot: m may switch a PR you review to autopilot, which posts without asking
-	File       string        // the config file that was read; "" when there was none
-	HasOmp     bool          // omp is installed, so Claude usage and costs can be shown
-	Demo       bool          // CUTIE_DEMO=1: made-up data, no GitHub, herdr or omp calls
-	DemoHerdr  bool          // CUTIE_DEMO=herdr: made-up data, but real herdr panes with scripted agents
+	Folders     []Folder      // where clones live, searched in order; never empty after Load
+	AgentArgs   []string      // extra arguments for every agent, unless its folder sets its own
+	Interval    time.Duration // GitHub refresh interval
+	Owners      []string      // only PRs and issues of these users or orgs; empty: all
+	NotOwners   []string      // never these users or orgs
+	NotRepos    []string      // never these repos, as owner/name
+	Guard       float64       // pause watchers when the 5 hour Claude window passes this fraction
+	WatchGap    time.Duration // minimum time between watcher runs
+	AgentKind   string        // herdr agent kind started for PRs: omp, claude, codex, …
+	PromptsDir  string        // folder whose prompt files replace the built-in ones
+	Limits      string        // where the 5 hour and 7 day bars come from: LimitsOmp or LimitsNone
+	Spend       string        // where 24h usage and agent usage come from: SpendOmp, SpendClaudeCode or SpendNone
+	MaxAgents   int           // watchers start no agent while cutie's own agents number this many; 0: no cap
+	Autopilot   bool          // reviews.autopilot: m may switch a PR you review to autopilot, which posts without asking
+	UpdateCheck bool          // updates.check: look up upstream cutie's latest release at start and every 12 hours
+	File        string        // the config file that was read; "" when there was none
+	HasOmp      bool          // omp is installed, so Claude usage and costs can be shown
+	Demo        bool          // CUTIE_DEMO=1: made-up data, no GitHub, herdr or omp calls
+	DemoHerdr   bool          // CUTIE_DEMO=herdr: made-up data, but real herdr panes with scripted agents
 
 	// Set by main, not the environment.
-	Version      string // this build's version, e.g. v0.2.0
-	ReleaseBuild bool   // a release binary (GoReleaser), so updates are downloaded, not go installed
+	Version string // this build's version, e.g. v0.2.0
 }
 
 // Folder is a folder holding clones, and how agents for its repos start.
@@ -109,6 +109,9 @@ type fileSettings struct {
 	Reviews struct {
 		Autopilot *bool `toml:"autopilot"`
 	} `toml:"reviews"`
+	Updates struct {
+		Check *bool `toml:"check"`
+	} `toml:"updates"`
 	Folders []struct {
 		Path    *string       `toml:"path"`
 		StartIn *string       `toml:"start_in"`
@@ -149,14 +152,15 @@ func Path() (path string, explicit bool) {
 // Load reads the defaults, the config file and the CUTIE_* variables, in that order.
 func Load() (Config, error) {
 	c := Config{
-		Interval:   60 * time.Second,
-		Guard:      0.85,
-		WatchGap:   30 * time.Minute,
-		AgentKind:  "omp",
-		PromptsDir: filepath.Join(state.Dir(), "prompts"),
-		Limits:     LimitsOmp,
-		Spend:      SpendOmp,
-		MaxAgents:  4,
+		Interval:    60 * time.Second,
+		Guard:       0.85,
+		WatchGap:    30 * time.Minute,
+		AgentKind:   "omp",
+		PromptsDir:  filepath.Join(state.Dir(), "prompts"),
+		Limits:      LimitsOmp,
+		Spend:       SpendOmp,
+		MaxAgents:   4,
+		UpdateCheck: true,
 	}
 	if err := c.loadFile(); err != nil {
 		return c, err
@@ -288,6 +292,9 @@ func (c *Config) loadFile() error {
 	}
 	if v := f.Reviews.Autopilot; v != nil {
 		c.Autopilot = *v
+	}
+	if v := f.Updates.Check; v != nil {
+		c.UpdateCheck = *v
 	}
 	for i, fs := range f.Folders {
 		key := fmt.Sprintf("folders[%d]", i+1)

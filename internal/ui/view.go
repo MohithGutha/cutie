@@ -285,7 +285,7 @@ func (m model) headerBar() string {
 		parts = append(parts, warn.Render(fmt.Sprintf("⧗ %d queued", n)))
 	}
 	if m.latest != "" {
-		parts = append(parts, good.Bold(true).Render("⬆ "+m.latest+" available · ? shows how"))
+		parts = append(parts, good.Bold(true).Render("⬆ upstream "+m.latest+" · ? shows how"))
 	}
 	if m.paused {
 		what := "watchers"
@@ -552,7 +552,7 @@ func waitColor(d time.Duration) lipgloss.Color {
 func (m model) detail(w int) (string, []string) {
 	if m.help {
 		if m.latest != "" {
-			update := []string{good.Bold(true).Render("⬆ cutie " + m.latest + " is out"), "  " + updateHint(m.cfg.ReleaseBuild), ""}
+			update := []string{good.Bold(true).Render("⬆ upstream cutie " + m.latest + " is out: merge it into the fork"), "  " + mergeHint, ""}
 			return "Help", append(update, helpLines()...)
 		}
 		return "Help", helpLines()

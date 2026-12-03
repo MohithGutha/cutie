@@ -114,20 +114,49 @@ func TestReleaseNotice(t *testing.T) {
 		t.Fatal("an older or missing release is no news")
 	}
 	m, _ = send(m, releaseMsg{"v0.3.0"})
-	if m.latest != "v0.3.0" || !strings.Contains(eventTexts(m), "cutie v0.3.0 is out (you have v0.2.0): go install github.com/rohansharmasitoula/cutie@latest") {
+	if m.latest != "v0.3.0" || !strings.Contains(eventTexts(m), "upstream cutie v0.3.0 is out (this build v0.2.0): merge it into the fork: git fetch upstream && git merge upstream/main") {
 		t.Fatalf("latest %q events %s", m.latest, eventTexts(m))
 	}
 	n := len(m.events)
 	if m, _ = send(m, releaseMsg{"v0.3.0"}); len(m.events) != n {
 		t.Fatal("the same release is announced once")
 	}
-	mustHave(t, "header", screen(m), "⬆ v0.3.0 available · ? shows how")
+	mustHave(t, "header", screen(m), "⬆ upstream v0.3.0 · ? shows how")
 	m.help = true
 	_, l := m.detail(80)
-	mustHave(t, "help", lines(l), "⬆ cutie v0.3.0 is out", "go install github.com/rohansharmasitoula/cutie@latest", "queue a review: agents review one PR at a time")
+	mustHave(t, "help", lines(l), "⬆ upstream cutie v0.3.0 is out: merge it into the fork", "git fetch upstream && git merge upstream/main", "queue a review: agents review one PR at a time")
 
-	if updateHint(true) != "download it from https://github.com/rohansharmasitoula/cutie/releases/latest" {
-		t.Fatal(updateHint(true))
+	// This build is the fork: installing upstream's release would replace it.
+	for _, where := range []string{eventTexts(m), screen(m), lines(l)} {
+		if strings.Contains(where, "go install") || strings.Contains(where, "download it") {
+			t.Fatalf("an install hint:\n%s", where)
+		}
+	}
+}
+
+// With updates.check off, cutie never asks GitHub for a release and schedules no check.
+func TestUpdateCheckOff(t *testing.T) {
+	m, fb := fixture(t)
+	fb.latest = "v9.0.0"
+	m.cfg.Version = "v0.2.0"
+	releases := func(m model) (cmds, fetched int) {
+		cmds = len(m.Init()().(tea.BatchMsg))
+		for _, msg := range drain(m.Init()) {
+			if _, ok := msg.(releaseMsg); ok {
+				fetched++
+			}
+		}
+		return cmds, fetched
+	}
+	m.cfg.UpdateCheck = true
+	onCmds, onFetched := releases(m)
+	m.cfg.UpdateCheck = false
+	offCmds, offFetched := releases(m)
+	if onFetched != 1 || offFetched != 0 {
+		t.Fatalf("release lookups: on %d, off %d", onFetched, offFetched)
+	}
+	if onCmds-offCmds != 2 {
+		t.Fatalf("off drops the lookup and its 12-hourly tick: on %d cmds, off %d", onCmds, offCmds)
 	}
 }
 

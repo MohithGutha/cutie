@@ -44,6 +44,11 @@ max_running = 4
 # follow-up issues without asking you. Off: every review waits for your OK.
 autopilot = false
 
+[updates]
+# Look up upstream cutie's latest release when cutie starts and every 12 hours, and say
+# when there is a newer one to merge into the fork. false: no release call at all.
+check = true
+
 [prompts]
 # Folder whose fix-start.md, review-start.md, … replace the built-in prompts.
 # "~" is your home folder; a relative path is taken from this file's folder.

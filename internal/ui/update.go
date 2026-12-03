@@ -2,7 +2,7 @@ package ui
 
 import "golang.org/x/mod/semver"
 
-// cutieRepo is where cutie's releases are published.
+// cutieRepo is upstream cutie, whose releases this fork follows.
 const cutieRepo = "rohansharmasitoula/cutie"
 
 // newerRelease reports whether release tag is newer than this build's version. Builds
@@ -20,11 +20,6 @@ func withV(v string) string {
 	return v
 }
 
-// updateHint says how to update this build: release binaries are downloaded again,
-// everything else came from go install.
-func updateHint(releaseBuild bool) string {
-	if releaseBuild {
-		return "download it from https://github.com/" + cutieRepo + "/releases/latest"
-	}
-	return "go install github.com/" + cutieRepo + "@latest"
-}
+// mergeHint is how an upstream release reaches this build. This build is the fork, so
+// installing upstream's release would replace it; the release is merged in instead.
+const mergeHint = "git fetch upstream && git merge upstream/main"

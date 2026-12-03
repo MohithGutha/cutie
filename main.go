@@ -64,7 +64,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	cfg.Version, cfg.ReleaseBuild = buildVersion(), version != ""
+	cfg.Version = buildVersion()
 	promptDir := cfg.PromptsDir
 	if cfg.Demo { // demo agents show the built-in prompts, not your own
 		promptDir = ""

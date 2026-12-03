@@ -232,11 +232,16 @@ func (m *model) pruneModes() {
 }
 
 // Init loads everything once and starts one tick loop per data source. Ticks are only
-// rescheduled by their own handler, so manual refreshes never add loops.
+// rescheduled by their own handler, so manual refreshes never add loops. With
+// updates.check off the release loop never starts, so no release is ever looked up.
 func (m model) Init() tea.Cmd {
-	return tea.Batch(m.fetchPRs(), m.fetchLimits(), m.fetchStats(), m.fetchRelease(),
+	cmds := []tea.Cmd{m.fetchPRs(), m.fetchLimits(), m.fetchStats(),
 		func() tea.Msg { return agentTickMsg{} },
-		m.tick(ghTickMsg{}), m.tick(limitTickMsg{}), m.tick(statsTickMsg{}), m.tick(releaseTickMsg{}))
+		m.tick(ghTickMsg{}), m.tick(limitTickMsg{}), m.tick(statsTickMsg{})}
+	if m.cfg.UpdateCheck {
+		cmds = append(cmds, m.fetchRelease(), m.tick(releaseTickMsg{}))
+	}
+	return tea.Batch(cmds...)
 }
 
 func (m model) tick(msg tea.Msg) tea.Cmd {
@@ -1159,7 +1164,7 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 	case releaseMsg:
 		if msg.tag != m.latest && newerRelease(m.cfg.Version, msg.tag) {
 			m.latest = msg.tag
-			m.addEvents(Event{time.Now(), EventGood, fmt.Sprintf("cutie %s is out (you have %s): %s", msg.tag, m.cfg.Version, updateHint(m.cfg.ReleaseBuild))})
+			m.addEvents(Event{time.Now(), EventGood, fmt.Sprintf("upstream cutie %s is out (this build %s): merge it into the fork: %s", msg.tag, m.cfg.Version, mergeHint)})
 		}
 
 	case dispatchMsg:
