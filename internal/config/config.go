@@ -32,6 +32,7 @@ type Config struct {
 	Limits     string        // where the 5 hour and 7 day bars come from: LimitsOmp or LimitsNone
 	Spend      string        // where 24h usage and agent usage come from: SpendOmp, SpendClaudeCode or SpendNone
 	MaxAgents  int           // watchers start no agent while cutie's own agents number this many; 0: no cap
+	Autopilot  bool          // reviews.autopilot: m may switch a PR you review to autopilot, which posts without asking
 	File       string        // the config file that was read; "" when there was none
 	HasOmp     bool          // omp is installed, so Claude usage and costs can be shown
 	Demo       bool          // CUTIE_DEMO=1: made-up data, no GitHub, herdr or omp calls
@@ -105,6 +106,9 @@ type fileSettings struct {
 	Agents struct {
 		MaxRunning *int `toml:"max_running"`
 	} `toml:"agents"`
+	Reviews struct {
+		Autopilot *bool `toml:"autopilot"`
+	} `toml:"reviews"`
 	Folders []struct {
 		Path    *string       `toml:"path"`
 		StartIn *string       `toml:"start_in"`
@@ -170,15 +174,15 @@ func Load() (Config, error) {
 	_, err := exec.LookPath("omp")
 	c.HasOmp = err == nil
 	switch os.Getenv("CUTIE_DEMO") {
-	case "1":
-		c.Demo, c.HasOmp = true, true
+	case "1": // the demos post nothing, so they show autopilot too
+		c.Demo, c.HasOmp, c.Autopilot = true, true, true
 	case "herdr":
 		// It creates workspaces and panes, so it only runs inside herdr; use a throwaway
 		// session (herdr --session cutie-demo) to keep them out of your own.
 		if os.Getenv("HERDR_PANE_ID") == "" {
 			return c, fmt.Errorf("CUTIE_DEMO=herdr runs inside a throwaway herdr session: start `herdr --session cutie-demo` and run it in a pane there")
 		}
-		c.Demo, c.DemoHerdr, c.HasOmp = true, true, true
+		c.Demo, c.DemoHerdr, c.HasOmp, c.Autopilot = true, true, true, true
 	}
 	return c, nil
 }
@@ -281,6 +285,9 @@ func (c *Config) loadFile() error {
 			return bad("agents.max_running", "0 (no cap) or more", *v)
 		}
 		c.MaxAgents = *v
+	}
+	if v := f.Reviews.Autopilot; v != nil {
+		c.Autopilot = *v
 	}
 	for i, fs := range f.Folders {
 		key := fmt.Sprintf("folders[%d]", i+1)

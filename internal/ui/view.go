@@ -278,7 +278,7 @@ func (m model) headerBar() string {
 	if n := counts["blocked"]; n > 0 {
 		parts = append(parts, bad.Bold(true).Render(fmt.Sprintf("▲ %d need you", n)))
 	}
-	if n := len(m.modes); n > 0 {
+	if n := len(m.modes); n > 0 && m.cfg.Autopilot {
 		parts = append(parts, bad.Render(fmt.Sprintf("✈ %d on autopilot", n)))
 	}
 	if n := len(m.queue); n > 0 {
@@ -320,6 +320,9 @@ func (m model) footer() string {
 		}
 	}
 	keys := " enter agent · a queue review · m copilot/autopilot (per PR) · w watch · p prompt · x close agent · o open · tab mine/review/issues · / filter · s sort · g group · b bots · d drafts · space fold · R force · drag borders to resize · = reset · ? help · q quit"
+	if !m.cfg.Autopilot {
+		keys = strings.Replace(keys, " · m copilot/autopilot (per PR)", "", 1)
+	}
 	return utils.Fit(line1, m.width) + "\n" + dim.Render(utils.Fit(keys, m.width))
 }
 
@@ -635,7 +638,11 @@ func (m model) detail(w int) (string, []string) {
 		}
 	}
 	if !p.Mine {
-		add(bold.Render("Review mode ") + m.modeMark(p) + dim.Render(" · m switches, also mid-review"))
+		how := " · m switches, also mid-review"
+		if !m.cfg.Autopilot {
+			how = " · autopilot is off (reviews.autopilot)"
+		}
+		add(bold.Render("Review mode ") + m.modeMark(p) + dim.Render(how))
 		if m.modeFor(p) == agents.Autopilot {
 			add(dim.Render("posts the review with a verdict and opens follow-up issues by itself"))
 		} else {
@@ -751,7 +758,7 @@ func helpLines() []string {
 		{"x x", "close the row's agent pane (asks first)"},
 		{"w", "watch a PR: wake the agent on new feedback / a re-request"},
 		{"a", "queue a review: agents review one PR at a time (again to unqueue)"},
-		{"m", "review mode of the PR: copilot waits for your OK, autopilot posts, approves / requests changes and opens follow-up issues (works mid-review)"},
+		{"m", "review mode of the PR: copilot waits for your OK; autopilot, when reviews.autopilot is on, posts, approves / requests changes and opens follow-up issues (works mid-review)"},
 		{"o", "open the PR or issue in the browser"},
 		{"tab, 1, 2, 3", "Mine / Review / Issues"},
 		{"/", "filter by text (esc clears)"},

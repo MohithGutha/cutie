@@ -22,7 +22,7 @@ cutie lists your open PRs and the PRs waiting for your review, tells you which o
 | ⚡ **An agent in one keystroke** | Press `enter` on a PR or an issue: cutie opens the repo in herdr, starts a coding agent in its own tab and hands it the work. Press it again to jump there. |
 | 👀 **See every agent at work** | Each agent's status, cost and latest output, right beside the PR's checks, reviewers and open threads. |
 | 🔔 **Watchers** | Watch a PR and its agent wakes up by itself when reviewers reply to yours; when the author re-requests your review on one you're reviewing, it joins the review queue. |
-| ✈️ **Copilot or autopilot reviews** | Per PR you review: the agent drafts the review and waits for your OK, or posts it with a verdict and opens follow-up issues by itself. `m` switches, even mid-review. |
+| ✈️ **Copilot or autopilot reviews** | Per PR you review: the agent drafts the review and waits for your OK, or, once you turn on `reviews.autopilot`, posts it with a verdict and opens follow-up issues by itself. `m` switches, even mid-review. |
 | 💸 **Claude usage, always visible** | Your 5 hour and 7 day limits with reset timers, and the last 24 hours by hour, model and folder: dollars from omp, or tokens from Claude Code's own logs. Watchers and the review queue pause before you run out. |
 | 🪶 **Light on GitHub** | One tiny query a minute; full details only for PRs that changed, so your API budget lasts. |
 | 🖱️ **Mouse or keyboard** | Click rows, drag borders to resize panels, filter, sort and fold repos. |
@@ -94,6 +94,7 @@ cutie reads `config.toml` from its folder (`~/Library/Application Support/cutie/
 | `[[folders]]` | `~/Development` | Folders holding your clones, searched in order; see below |
 | `usage.limits` | `"omp"` | Where the 5 hour and 7 day bars come from: `"omp"` or `"none"` |
 | `usage.spend` | `"omp"` | Where the 24h panel and each agent's usage come from: `"omp"` (dollars, for omp sessions), `"claude-code"` (tokens, read from Claude Code's logs in `~/.claude/projects` or `$CLAUDE_CONFIG_DIR/projects`) or `"none"` |
+| `reviews.autopilot` | `false` | Let `m` switch a PR you review to autopilot, whose agent posts the review and opens follow-up issues without asking you |
 | `agents.max_running` | `4` | Watchers start no new agent on your PRs while this many of cutie's agents are running; `0` means no cap. Agents you opened yourself don't count, and the review queue runs one review at a time on its own |
 
 #### Folders
@@ -144,6 +145,8 @@ The defaults are in [`internal/agents/prompts`](internal/agents/prompts).
 
 ### Review mode
 
+Autopilot is off until the config turns it on with `reviews.autopilot = true`; until then every review is copilot, `m` says autopilot is off, and a PR saved as autopilot earlier is treated as copilot. The demos always allow it, since they post nothing.
+
 Each PR you review has its own mode. `m` on its row switches it, whether the PR is queued, idle or mid-review. The row shows `✋ co` or `✈ auto`, and the top bar counts the PRs on autopilot.
 
 | Mode | What the review agent does |
@@ -165,7 +168,7 @@ The mode goes out with each review prompt (`enter`, the queue, watchers). Switch
 | `x` `x` | Close the row's agent pane (the first `x` asks) |
 | `w` | Watch or unwatch the PR |
 | `a` | Add the PR you review to the review queue, or take it out |
-| `m` | Switch the PR's review mode: copilot ↔ autopilot (also mid-review) |
+| `m` | Switch the PR's review mode: copilot ↔ autopilot (also mid-review), when `reviews.autopilot` is on |
 | `o` | Open the PR or issue in the browser |
 | `tab` / `1` / `2` / `3` | Mine / Review / Issues |
 | `/` | Filter (`esc` clears) |

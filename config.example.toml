@@ -39,6 +39,11 @@ spend = "claude-code"
 # Watchers start no new agent while this many of cutie's agents run; 0 means no cap.
 max_running = 4
 
+[reviews]
+# Let `m` switch a PR you review to autopilot: its agent posts the review and opens
+# follow-up issues without asking you. Off: every review waits for your OK.
+autopilot = false
+
 [prompts]
 # Folder whose fix-start.md, review-start.md, … replace the built-in prompts.
 # "~" is your home folder; a relative path is taken from this file's folder.

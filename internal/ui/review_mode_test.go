@@ -15,6 +15,7 @@ import (
 
 func TestModeKey(t *testing.T) {
 	m, fb := fixture(t)
+	m.cfg.Autopilot = true
 	m = keys(t, m, "2")
 	m = cursorTo(t, m, isPR(5))
 	p := *m.selectedPR()
@@ -132,6 +133,7 @@ func TestReleaseNotice(t *testing.T) {
 
 func TestQueueAndModeViews(t *testing.T) {
 	m, _ := fixture(t)
+	m.cfg.Autopilot = true
 	other := reviewPR("api", 6, github.StatusToReview)
 	other.Title = "Second"
 	m.review = append(m.review, other)

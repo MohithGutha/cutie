@@ -115,6 +115,7 @@ func TestRunQueueUsesALiveAgent(t *testing.T) {
 	again, fresh := reviewPR("api", 5, github.StatusReRequested), reviewPR("api", 6, github.StatusToReview)
 	m.review = []github.PR{again, fresh}
 	m.byName = map[string]herdr.Agent{"rev-acme-api-5": {Name: "rev-acme-api-5", Status: "idle"}, "rev-acme-api-6": {Name: "rev-acme-api-6", Status: "idle"}}
+	m.cfg.Autopilot = true
 	m.modes = state.Modes{again.Key(): "autopilot"} // fresh stays on copilot
 
 	m.queue = state.Queue{again.Key()}

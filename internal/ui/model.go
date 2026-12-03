@@ -165,9 +165,10 @@ func newModel(cfg config.Config, ps agents.Prompts, w state.Watches, q state.Que
 	return m
 }
 
-// modeFor is PR p's review mode: copilot unless you switched it to autopilot.
+// modeFor is PR p's review mode: copilot unless you switched it to autopilot while
+// reviews.autopilot is on.
 func (m model) modeFor(p github.PR) agents.ReviewMode {
-	if agents.ReviewMode(m.modes[p.Key()]) == agents.Autopilot {
+	if m.cfg.Autopilot && agents.ReviewMode(m.modes[p.Key()]) == agents.Autopilot {
 		return agents.Autopilot
 	}
 	return agents.Copilot
@@ -180,6 +181,10 @@ func (m model) toggleMode() (model, tea.Cmd) {
 	p := m.selectedPR()
 	if p == nil || p.Mine {
 		m.setStatus("review mode is for PRs you review; your own PRs and issues never post", false)
+		return m, nil
+	}
+	if !m.cfg.Autopilot {
+		m.setStatus("autopilot is off (reviews.autopilot in the config); reviews wait for your OK", false)
 		return m, nil
 	}
 	next := agents.Autopilot
