@@ -4,6 +4,8 @@ Notable changes to cutie. The format follows [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-15
+
 ### Added
 
 - The top bar shows the machine's CPU and memory use, read every 3 seconds.
@@ -67,7 +69,8 @@ Notable changes to cutie. The format follows [Keep a Changelog](https://keepacha
 
 - First release: the PR dashboard with herdr agents, Claude usage from omp, watchers, configurable prompts and agent kind, demo mode and CI.
 
-[Unreleased]: https://github.com/rohansharmasitoula/cutie/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/rohansharmasitoula/cutie/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/rohansharmasitoula/cutie/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/rohansharmasitoula/cutie/compare/v0.1.3...v0.2.0
 [0.1.3]: https://github.com/rohansharmasitoula/cutie/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/rohansharmasitoula/cutie/compare/v0.1.1...v0.1.2
