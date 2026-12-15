@@ -4,6 +4,11 @@ Notable changes to cutie. The format follows [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+### Added
+
+- ClickUp and Linear tabs: the open tasks assigned to you, grouped by list or team, with status, priority, due date and labels. Turn them on with `CUTIE_TRACKERS=github,clickup,linear` and `CLICKUP_API_TOKEN` / `LINEAR_API_KEY`; GitHub issues stay on by default and can be turned off.
+- `enter` on a task starts an agent on it, in the repo `CUTIE_REPO_MAP` gives its list, folder, space, project or team, or one you pick from your clones. The agent gets the new `task-start` prompt and a file with the task, so it needs no tracker access.
+
 ## [0.3.0] - 2026-12-15
 
 ### Added

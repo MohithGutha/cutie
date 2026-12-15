@@ -11,6 +11,7 @@ import (
 	"github.com/rohansharmasitoula/cutie/internal/omp"
 	"github.com/rohansharmasitoula/cutie/internal/state"
 	"github.com/rohansharmasitoula/cutie/internal/system"
+	"github.com/rohansharmasitoula/cutie/internal/tracker"
 	"os"
 	"path/filepath"
 	"sort"
@@ -97,6 +98,7 @@ const (
 	inputNone inputMode = iota
 	inputFilter
 	inputPrompt
+	inputRepo // choosing the repo for a task's agent
 )
 
 type model struct {
@@ -105,18 +107,23 @@ type model struct {
 	be      backend
 	rate    github.RateLimit // GitHub GraphQL budget, from the last answer
 
-	login   string
-	mine    []github.PR
-	review  []github.PR
-	issues  []github.Issue
-	agents  []herdr.Agent
-	byName  map[string]herdr.Agent
-	limits  []omp.Limit
-	stats   *omp.Stats
-	sys     *system.Stats // machine CPU and memory; nil until the first reading
-	sysErr  bool          // the last reading failed; its error was shown once
-	watches state.Watches
-	queue   state.Queue // review PRs waiting for the running review to finish
+	login  string
+	mine   []github.PR
+	review []github.PR
+	issues []github.Issue
+	// tasks are each tracker's tasks from its last good poll; a tracker missing here
+	// has not answered yet.
+	tasks    map[tracker.Source][]tracker.Task
+	taskBusy map[tracker.Source]bool   // a poll of the tracker is running
+	taskErr  map[tracker.Source]string // the tracker's last error, shown once
+	agents   []herdr.Agent
+	byName   map[string]herdr.Agent
+	limits   []omp.Limit
+	stats    *omp.Stats
+	sys      *system.Stats // machine CPU and memory; nil until the first reading
+	sysErr   bool          // the last reading failed; its error was shown once
+	watches  state.Watches
+	queue    state.Queue // review PRs waiting for the running review to finish
 	// queueAfter is the earliest time the queue may pick its next review.
 	queueAfter time.Time
 	modes      state.Modes // review PR key → "autopilot"; others are copilot
@@ -129,7 +136,7 @@ type model struct {
 	tailFor string   // agent name the tail belongs to
 
 	// view state
-	tab        int // tabMine, tabReview or tabIssues
+	tab        int // tabMine, tabReview, tabIssues, tabClickUp or tabLinear
 	grouped    bool
 	byUser     bool // Review tab: group by PR author instead of repo
 	sort       sortMode
@@ -156,6 +163,10 @@ type model struct {
 	drag      border // the border being dragged with the mouse
 	// confirmClose is the agent name awaiting a second `x` to close its pane.
 	confirmClose string
+	// pick is the open repo picker; lastRepo is the repo last picked per ClickUp list or
+	// Linear team (pickKey), offered first next time.
+	pick     *picker
+	lastRepo map[string]string
 }
 
 func newModel(cfg config.Config, ps agents.Prompts, w state.Watches, q state.Queue, md state.Modes, s state.Sizes) model {
@@ -164,7 +175,9 @@ func newModel(cfg config.Config, ps agents.Prompts, w state.Watches, q state.Que
 	m := model{
 		cfg: cfg, prompts: ps, be: newBackend(cfg), watches: w, queue: q, modes: md, sizes: s,
 		inflight: map[string]bool{}, byName: map[string]herdr.Agent{}, collapsed: map[string]bool{},
-		grouped: true, byUser: true, hideBots: true, loading: true, input: in,
+		tasks: map[tracker.Source][]tracker.Task{}, taskBusy: map[tracker.Source]bool{}, taskErr: map[tracker.Source]string{},
+		lastRepo: map[string]string{},
+		grouped:  true, byUser: true, hideBots: true, loading: true, input: in,
 	}
 	if cfg.Demo { // never show or overwrite the user's real watches, queue and modes
 		mine, _ := demoPRs()
@@ -241,15 +254,19 @@ func (m *model) pruneModes() {
 // rescheduled by their own handler, so manual refreshes never add loops. System stats
 // wait for their first tick: CPU use is averaged since the previous reading.
 func (m model) Init() tea.Cmd {
-	return tea.Batch(m.fetchPRs(), m.fetchLimits(), m.fetchStats(), m.fetchRelease(),
+	cmds := []tea.Cmd{m.fetchPRs(), m.fetchLimits(), m.fetchStats(), m.fetchRelease(),
 		func() tea.Msg { return agentTickMsg{} },
-		m.tick(ghTickMsg{}), m.tick(limitTickMsg{}), m.tick(statsTickMsg{}), m.tick(systemTickMsg{}), m.tick(releaseTickMsg{}))
+		m.tick(ghTickMsg{}), m.tick(limitTickMsg{}), m.tick(statsTickMsg{}), m.tick(systemTickMsg{}), m.tick(releaseTickMsg{})}
+	if len(m.sources()) > 0 {
+		cmds = append(cmds, m.fetchTasks(), m.tick(taskTickMsg{}))
+	}
+	return tea.Batch(cmds...)
 }
 
 func (m model) tick(msg tea.Msg) tea.Cmd {
 	d := agentPollInterval
 	switch msg.(type) {
-	case ghTickMsg:
+	case ghTickMsg, taskTickMsg:
 		d = m.cfg.Interval
 	case limitTickMsg:
 		d = limitPollInterval
@@ -383,41 +400,46 @@ const (
 	tabMine = iota
 	tabReview
 	tabIssues
-	tabCount
+	tabClickUp
+	tabLinear
 )
 
-// item is one list row: a repo header, a PR or an issue.
+// item is one list row: a group header, a PR, an issue or a task.
 type item struct {
 	header bool
-	repo   string
+	repo   string // the group: a repo, "@author", a ClickUp list or a Linear team
 	count  int
 	pr     *github.PR
 	issue  *github.Issue
+	task   *tracker.Task
 	depth  int // stack depth inside a repo group
 }
 
-// work is what an agent works on, a PR or an issue, as the agent actions need it.
+// work is what an agent works on, a PR, an issue or a task, as the agent actions need it.
+// A task's repo is set when its agent starts, from CUTIE_REPO_MAP or the picker.
 type work struct {
 	key, url, repo, repoName string
-	number                   int
 	agent, tab               string // herdr agent name and tab label
+	label                    string // how messages name it: "#412", "ENG-123"
 }
 
 func prWork(p github.PR) work {
-	return work{p.Key(), p.URL, p.Repo, p.RepoName, p.Number, agents.Name(p), agents.TabLabel(p)}
+	return work{p.Key(), p.URL, p.Repo, p.RepoName, agents.Name(p), agents.TabLabel(p), fmt.Sprintf("#%d", p.Number)}
 }
 
 func issueWork(i github.Issue) work {
-	return work{i.Key(), i.URL, i.Repo, i.RepoName, i.Number, agents.IssueName(i), agents.IssueTabLabel(i)}
+	return work{i.Key(), i.URL, i.Repo, i.RepoName, agents.IssueName(i), agents.IssueTabLabel(i), fmt.Sprintf("#%d", i.Number)}
 }
 
-// work is the row's PR or issue; repo headers have none.
+// work is the row's PR, issue or task; group headers have none.
 func (it item) work() (work, bool) {
 	switch {
 	case it.pr != nil:
 		return prWork(*it.pr), true
 	case it.issue != nil:
 		return issueWork(*it.issue), true
+	case it.task != nil:
+		return taskWork(*it.task), true
 	}
 	return work{}, false
 }
@@ -456,7 +478,7 @@ func (m model) visiblePRs() []github.PR {
 }
 
 func (m model) hiddenCount() int {
-	if m.tab == tabIssues {
+	if m.tab != tabMine && m.tab != tabReview {
 		return 0 // bots and drafts are PR filters
 	}
 	src := m.mine
@@ -500,6 +522,9 @@ var longLived = map[string]bool{
 func (m model) items() []item {
 	if m.tab == tabIssues {
 		return m.issueItems()
+	}
+	if src, ok := tabSource(m.tab); ok {
+		return m.taskItems(src)
 	}
 	prs := m.visiblePRs()
 	if !m.grouped {
@@ -583,31 +608,39 @@ func (m model) visibleIssues() []github.Issue {
 // issueItems lists issues, under repo headers when grouped.
 func (m model) issueItems() []item {
 	is := m.visibleIssues()
+	return m.groupRows(len(is), func(k int) string { return is[k].RepoName }, func(k int) item { return item{issue: &is[k]} })
+}
+
+// groupRows lists n rows, under a header per group (groups in name order, rows in their
+// order) when grouped, else as they come. group and row give row k's group and item.
+func (m model) groupRows(n int, group func(k int) string, row func(k int) item) []item {
 	if !m.grouped {
-		out := make([]item, len(is))
-		for k := range is {
-			out[k] = item{issue: &is[k]}
+		out := make([]item, n)
+		for k := range n {
+			out[k] = row(k)
 		}
 		return out
 	}
-	byRepo := map[string][]*github.Issue{}
-	var repos []string
-	for k := range is {
-		r := is[k].RepoName
-		if _, ok := byRepo[r]; !ok {
-			repos = append(repos, r)
+	byGroup := map[string][]int{}
+	var groups []string
+	for k := range n {
+		g := group(k)
+		if _, ok := byGroup[g]; !ok {
+			groups = append(groups, g)
 		}
-		byRepo[r] = append(byRepo[r], &is[k])
+		byGroup[g] = append(byGroup[g], k)
 	}
-	sort.Strings(repos)
+	sort.Strings(groups)
 	var out []item
-	for _, r := range repos {
-		out = append(out, item{header: true, repo: r, count: len(byRepo[r])})
-		if m.collapsed[m.collapseKey(r)] {
+	for _, g := range groups {
+		out = append(out, item{header: true, repo: g, count: len(byGroup[g])})
+		if m.collapsed[m.collapseKey(g)] {
 			continue
 		}
-		for _, i := range byRepo[r] {
-			out = append(out, item{repo: r, issue: i})
+		for _, k := range byGroup[g] {
+			it := row(k)
+			it.repo = g
+			out = append(out, it)
 		}
 	}
 	return out
@@ -926,10 +959,13 @@ func (m model) activate() (model, tea.Cmd) {
 		return m, nil
 	}
 	var cmd tea.Cmd
-	if it.issue != nil {
+	switch {
+	case it.task != nil:
+		return m.startTask(*it.task) // starts at once with a mapped repo, else asks
+	case it.issue != nil:
 		prompt, err := m.prompts.IssueStart(*it.issue)
 		cmd = m.startWorkCmd(w, prompt, err, "started "+w.agent)
-	} else {
+	default:
 		p := *it.pr
 		if !p.Status.Actionable() {
 			m.setStatus(fmt.Sprintf("#%d is %s: nothing for an agent to do", p.Number, p.Status.Label()), false)
@@ -945,8 +981,8 @@ func (m model) activate() (model, tea.Cmd) {
 func (m model) toggleWatch() model {
 	p := m.selectedPR()
 	if p == nil {
-		if it := m.selectedItem(); it != nil && it.issue != nil {
-			m.setStatus("watchers follow PRs; issues have none", false)
+		if it := m.selectedItem(); it != nil && (it.issue != nil || it.task != nil) {
+			m.setStatus("watchers follow PRs; issues and tasks have none", false)
 		}
 		return m
 	}
@@ -999,6 +1035,11 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 	case rateMsg:
 		m.rate = msg.rate
 		m.setStatus(fmt.Sprintf("GitHub rate limit reached: polling resumes at %s", m.rate.ResetAt.Local().Format("15:04")), true)
+
+	case tasksMsg:
+		return m.gotTasks(msg), nil
+	case taskTickMsg:
+		return m, tea.Batch(m.fetchTasks(), m.tick(msg))
 
 	case prsMsg:
 		m.loading = false
@@ -1203,6 +1244,9 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 }
 
 func (m model) updateInput(msg tea.KeyMsg) (model, tea.Cmd) {
+	if m.mode == inputRepo {
+		return m.updatePicker(msg)
+	}
 	switch msg.String() {
 	case "esc":
 		if m.mode == inputFilter {
@@ -1245,7 +1289,7 @@ func (m model) closeAgent() (model, tea.Cmd) {
 	a, live := m.byName[name]
 	if !live {
 		m.confirmClose = ""
-		m.setStatus(fmt.Sprintf("#%d has no agent pane to close", w.number), true)
+		m.setStatus(w.label+" has no agent pane to close", true)
 		return m, nil
 	}
 	if m.confirmClose != name {
@@ -1289,15 +1333,16 @@ func (m model) updateKey(msg tea.KeyMsg) (model, tea.Cmd) {
 	case "end":
 		m.cursor = len(m.items()) - 1
 	case "tab":
-		m.tab, m.cursor = (m.tab+1)%tabCount, 0
+		m.tab, m.cursor = m.nextTab(true), 0
 	case "shift+tab":
-		m.tab, m.cursor = (m.tab+tabCount-1)%tabCount, 0
-	case "1":
-		m.tab, m.cursor = tabMine, 0
-	case "2":
-		m.tab, m.cursor = tabReview, 0
-	case "3":
-		m.tab, m.cursor = tabIssues, 0
+		m.tab, m.cursor = m.nextTab(false), 0
+	case "1", "2", "3", "4", "5": // the nth tab shown
+		tabs := m.tabs()
+		n := int(msg.String()[0] - '1')
+		if n >= len(tabs) {
+			return m, nil
+		}
+		m.tab, m.cursor = tabs[n], 0
 	default:
 		moved = false
 	}
@@ -1360,7 +1405,7 @@ func (m model) updateKey(msg tea.KeyMsg) (model, tea.Cmd) {
 			return m, nil
 		}
 		if _, live := m.byName[w.agent]; !live {
-			m.setStatus(fmt.Sprintf("#%d has no agent to prompt", w.number), true)
+			m.setStatus(w.label+" has no agent to prompt", true)
 			return m, nil
 		}
 		m.mode = inputPrompt
@@ -1383,15 +1428,16 @@ func (m model) updateKey(msg tea.KeyMsg) (model, tea.Cmd) {
 		m.watchedAt = time.Time{}
 		m.setStatus("force refresh: watchers run when GitHub answers", false)
 		if m.loading {
-			return m, nil // the fetch in flight will run them
+			return m, m.fetchTasks() // the fetch in flight will run them
 		}
 		m.loading = true
-		return m, tea.Batch(m.fetchPRs(), m.fetchLimits(), m.fetchStats())
+		return m, tea.Batch(m.fetchPRs(), m.fetchLimits(), m.fetchStats(), m.fetchTasks())
 	case "r":
 		if !m.loading {
 			m.loading = true
-			return m, tea.Batch(m.fetchPRs(), m.fetchLimits(), m.fetchStats())
+			return m, tea.Batch(m.fetchPRs(), m.fetchLimits(), m.fetchStats(), m.fetchTasks())
 		}
+		return m, m.fetchTasks()
 	}
 	return m, nil
 }

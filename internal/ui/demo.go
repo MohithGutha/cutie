@@ -10,6 +10,7 @@ import (
 	"github.com/rohansharmasitoula/cutie/internal/herdr"
 	"github.com/rohansharmasitoula/cutie/internal/omp"
 	"github.com/rohansharmasitoula/cutie/internal/system"
+	"github.com/rohansharmasitoula/cutie/internal/tracker"
 )
 
 // Demo mode (CUTIE_DEMO=1) shows made-up PRs, agents and usage, and calls neither
@@ -86,9 +87,59 @@ func demoIssues() []github.Issue {
 	}
 }
 
-// demoTail is the made-up output of agent; issue agents show issue work.
+// demoTasks are made-up ClickUp and Linear tasks. The Linear teams match the demo's
+// CUTIE_REPO_MAP (api, web), so their agents start at once; the ClickUp lists do not,
+// so enter opens the repo picker.
+func demoTasks(src tracker.Source) []tracker.Task {
+	now := time.Now()
+	day := func(n int) time.Time { y, m, d := now.Date(); return time.Date(y, m, d+n, 0, 0, 0, 0, time.Local) }
+	if src == tracker.ClickUp {
+		task := func(id, title, status string, started bool, prio int, list string, age time.Duration, desc string) tracker.Task {
+			return tracker.Task{
+				Source: tracker.ClickUp, ID: id, Ref: "CU-" + id, Title: title, URL: "https://app.clickup.com/t/" + id,
+				Status: status, Started: started, Priority: prio, Group: list, Places: []string{list, "Product"},
+				Creator: "maya", Description: desc, CreatedAt: now.Add(-5 * age), UpdatedAt: now.Add(-age),
+			}
+		}
+		invoice := task("86b0k2x", "Feat | Billing | Invoice PDFs with the customer's tax ID", "in progress", true, 2, "Billing", 2*time.Hour,
+			"Finance needs the customer's tax ID on every invoice PDF.\n\nAcceptance:\n- the tax ID under the billing address\n- left out when the customer has none\n- the PDF snapshot test updated")
+		invoice.Due, invoice.Labels = day(1), []string{"backend"}
+		return []tracker.Task{
+			invoice,
+			task("86b0m4q", "Fix | Billing | Proration is off by a day on plan changes", "to do", false, 1, "Billing", 40*time.Minute,
+				"A customer moving plans mid-month is charged one day twice."),
+			task("86b0p7r", "Welcome email links to the old docs", "to do", false, 0, "Onboarding", 50*time.Hour,
+				"The welcome email still points at docs.acme.dev/v1."),
+		}
+	}
+	task := func(ref, title, state string, started bool, prio int, team, teamName string, age time.Duration, desc string) tracker.Task {
+		return tracker.Task{
+			Source: tracker.Linear, ID: strings.ToLower(ref), Ref: ref, Title: title, URL: "https://linear.app/acme/issue/" + ref,
+			Status: state, Started: started, Priority: prio, Group: team, Places: []string{team, teamName},
+			Creator: "leo", Description: desc, CreatedAt: now.Add(-3 * age), UpdatedAt: now.Add(-age),
+		}
+	}
+	keys := task("API-212", "Feat | Auth | Rotate API keys without downtime", "In Progress", true, 2, "API", "Platform", 5*time.Hour,
+		"Let a customer hold two active keys for 24 hours while they swap them.\n\n- POST /keys/rotate returns the new key\n- the old key expires after 24h\n- audit log entries for both")
+	keys.Labels = []string{"security"}
+	return []tracker.Task{
+		keys,
+		task("WEB-88", "Settings page loses unsaved changes on tab switch", "Todo", false, 3, "WEB", "Web", 26*time.Hour,
+			"Switching tabs in Settings drops what you typed. Keep it until you save or leave the page."),
+	}
+}
+
+// demoTail is the made-up output of agent; issue and task agents show their own work.
 func demoTail(agent string) []string {
-	if strings.HasPrefix(agent, "iss-") {
+	switch {
+	case strings.HasPrefix(agent, "cu-"), strings.HasPrefix(agent, "lin-"):
+		return []string{
+			"Read the task in cutie's task file",
+			"Branch you/" + strings.TrimPrefix(strings.TrimPrefix(agent, "cu-"), "lin-") + "-task from main",
+			"Found the code it touches and the tests around it",
+			"Made the change with tests; checks pass",
+		}
+	case strings.HasPrefix(agent, "iss-"):
 		return []string{
 			"Read the issue and 4 comments",
 			"Branch you/430-search-rate-limit from main",

@@ -66,6 +66,15 @@ Down Sleep 1s
 Enter Sleep 3s
 Enter Sleep 4s
 Ctrl+B Type "1" Sleep 2s
+
+# ClickUp: a task has no repo, so enter asks for one; type to narrow, enter starts it.
+Tab Sleep 1s
+Down Sleep 2s
+Enter Sleep 1.5s
+Type "web" Sleep 1.5s
+Enter Sleep 3s
+Enter Sleep 4s
+Ctrl+B Type "1" Sleep 2s
 Type "?" Sleep 3s
 Type "?" Sleep 1s
 

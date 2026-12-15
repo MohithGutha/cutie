@@ -9,6 +9,7 @@ import (
 	"github.com/rohansharmasitoula/cutie/internal/herdr"
 	"github.com/rohansharmasitoula/cutie/internal/omp"
 	"github.com/rohansharmasitoula/cutie/internal/system"
+	"github.com/rohansharmasitoula/cutie/internal/tracker"
 )
 
 // backend is everything the dashboard reads from or does to the outside world.
@@ -22,6 +23,8 @@ type backend interface {
 	Stats() (omp.Stats, error)
 	// System is the machine's CPU and memory use.
 	System() (system.Stats, error)
+	// Tasks are the open tasks assigned to you in a tracker CUTIE_TRACKERS turns on.
+	Tasks(src tracker.Source) ([]tracker.Task, error)
 
 	// Start opens a pane in workspace ws, tab tab (rooted at dir) and starts the agent.
 	Start(ws, tab, dir, agent, kind, prompt string) error
@@ -41,13 +44,25 @@ func newBackend(cfg config.Config) backend {
 	if cfg.Demo {
 		return newDemoBackend()
 	}
-	return &liveBackend{root: cfg.Root, gh: github.NewFetcher(), meter: omp.NewCostMeter()}
+	b := &liveBackend{root: cfg.Root, gh: github.NewFetcher(), meter: omp.NewCostMeter(), trackers: map[tracker.Source]tracker.Fetcher{}}
+	if cfg.ClickUp {
+		b.trackers[tracker.ClickUp] = tracker.NewClickUp(cfg.ClickUpToken)
+	}
+	if cfg.Linear {
+		b.trackers[tracker.Linear] = tracker.NewLinear(cfg.LinearKey)
+	}
+	return b
 }
 
 type liveBackend struct {
-	root  string
-	gh    *github.Fetcher
-	meter *omp.CostMeter
+	root     string
+	gh       *github.Fetcher
+	meter    *omp.CostMeter
+	trackers map[tracker.Source]tracker.Fetcher
+}
+
+func (b *liveBackend) Tasks(src tracker.Source) ([]tracker.Task, error) {
+	return b.trackers[src].Tasks()
 }
 
 func (b *liveBackend) Snapshot() (github.Snapshot, error) {
@@ -119,10 +134,13 @@ func (b *demoBackend) Tail(agent string, _ int) ([]string, error) { return demoT
 func (b *demoBackend) Limits() ([]omp.Limit, error)               { l, _, _ := demoUsage(); return l, nil }
 func (b *demoBackend) Stats() (omp.Stats, error)                  { _, s, _ := demoUsage(); return s, nil }
 func (b *demoBackend) System() (system.Stats, error)              { return demoSystem(), nil }
-func (b *demoBackend) Start(_, _, _, _, _, _ string) error        { return nil }
-func (b *demoBackend) Prompt(string, string) error                { return nil }
-func (b *demoBackend) Focus(string) error                         { return nil }
-func (b *demoBackend) Close(string) error                         { return nil }
-func (b *demoBackend) Notify(string, string) error                { return nil }
-func (b *demoBackend) Open(string) error                          { return nil }
-func (b *demoBackend) LatestRelease() (string, error)             { return "", nil }
+func (b *demoBackend) Tasks(src tracker.Source) ([]tracker.Task, error) {
+	return demoTasks(src), nil
+}
+func (b *demoBackend) Start(_, _, _, _, _, _ string) error { return nil }
+func (b *demoBackend) Prompt(string, string) error         { return nil }
+func (b *demoBackend) Focus(string) error                  { return nil }
+func (b *demoBackend) Close(string) error                  { return nil }
+func (b *demoBackend) Notify(string, string) error         { return nil }
+func (b *demoBackend) Open(string) error                   { return nil }
+func (b *demoBackend) LatestRelease() (string, error)      { return "", nil }

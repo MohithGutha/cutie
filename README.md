@@ -17,9 +17,9 @@ cutie lists your open PRs and the PRs waiting for your review, tells you which o
 
 | | |
 |---|---|
-| 📋 **One inbox for PRs and issues** | Your open PRs, the ones waiting for your review and the issues assigned to you, in three tabs grouped by repo. Stacked PRs nest under the PR they build on. |
+| 📋 **One inbox for PRs, issues and tasks** | Your open PRs, the ones waiting for your review and the issues assigned to you, in tabs grouped by repo, plus your ClickUp and Linear tasks if you turn them on. Stacked PRs nest under the PR they build on. |
 | 🎯 **Only what needs you** | A PR is flagged when a reviewer is waiting on your reply or commented after your last push. Threads you've already answered stay quiet. |
-| ⚡ **An agent in one keystroke** | Press `enter` on a PR or an issue: cutie opens the repo in herdr, starts a coding agent in its own tab and hands it the work. Press it again to jump there. |
+| ⚡ **An agent in one keystroke** | Press `enter` on a PR, an issue or a ClickUp or Linear task: cutie opens the repo in herdr, starts a coding agent in its own tab and hands it the work. Press it again to jump there. |
 | 👀 **See every agent at work** | Each agent's status, cost and latest output, right beside the PR's checks, reviewers and open threads. Click one in the Agents panel to jump to its pane. |
 | 🔔 **Watchers** | Watch a PR and its agent wakes up by itself when reviewers reply to yours; when the author re-requests your review on one you're reviewing, it joins the review queue. |
 | ✈️ **Copilot or autopilot reviews** | Per PR you review: the agent drafts the review and waits for your OK, or posts it with a verdict and opens follow-up issues by itself. `m` switches, even mid-review. |
@@ -65,7 +65,7 @@ To hear about new versions, open the repo on GitHub and choose **Watch → Custo
 
 1. Keep your clones in one folder, each named after its repo, either directly (`~/Development/api`) or one folder down (`~/Development/acme/api`). Point cutie at it with `CUTIE_ROOT` if it isn't `~/Development`.
 2. Start herdr in one terminal and `cutie` in another, or run cutie inside a herdr pane.
-3. Press `enter` on a PR marked `needs work` or `to review`, or on an issue in the Issues tab.
+3. Press `enter` on a PR marked `needs work` or `to review`, or on an issue in the Issues tab. For ClickUp and Linear tasks, see [ClickUp and Linear](#clickup-and-linear).
 
 Try it without GitHub or herdr, on made-up data:
 
@@ -82,11 +82,26 @@ CUTIE_DEMO=1 cutie
 | `CUTIE_INTERVAL` | `60` | Seconds between GitHub refreshes (minimum 10) |
 | `CUTIE_WATCH_MINUTES` | `30` | Minutes between watcher checks |
 | `CUTIE_GUARD` | `85` | Pause watchers and the review queue when the Claude 5 hour window passes this percentage (with several Claude accounts in omp, the one with the most room counts) |
-| `CUTIE_DEMO` | unset | `1` shows made-up data and calls nothing. `herdr` keeps the made-up data but opens real herdr panes with scripted agents (no AI); run it in a throwaway session, `herdr --session cutie-demo` |
+| `CUTIE_DEMO` | unset | `1` shows made-up data (with ClickUp and Linear tabs) and calls nothing. `herdr` keeps the made-up data but opens real herdr panes with scripted agents (no AI); run it in a throwaway session, `herdr --session cutie-demo` |
+| `CUTIE_TRACKERS` | `github` | Task tabs to show, comma-separated: `github` (Issues), `clickup`, `linear`. See below |
+| `CLICKUP_API_TOKEN` | unset | A ClickUp personal token (Settings → Apps), needed for `clickup` |
+| `LINEAR_API_KEY` | unset | A Linear personal API key (Settings → Account → Security & access), needed for `linear` |
+| `CUTIE_REPO_MAP` | unset | Which repo a task's agent works in: `place=repo` pairs, e.g. `ENG=api,Billing=web` |
+
+### ClickUp and Linear
+
+With `CUTIE_TRACKERS=github,clickup,linear` and the two keys set, cutie adds a ClickUp tab and a Linear tab after Issues. Each lists the open tasks assigned to you (ClickUp across all your workspaces, subtasks included), grouped by ClickUp list or Linear team, with status, priority, due date and labels, and refreshes every `CUTIE_INTERVAL`. cutie only reads: it never changes a task.
+
+A task has no repo, so `enter` needs to know where its agent works:
+
+1. **`CUTIE_REPO_MAP`.** cutie matches the task's places against it, most specific first: the Linear project, team key and team name; the ClickUp list, folder and space (by name or ID). Names match without case, and the repo is a folder in `CUTIE_ROOT` as for PRs. With `CUTIE_REPO_MAP=ENG=api`, every Linear task of team ENG starts in `api` at once.
+2. **Otherwise cutie asks.** A picker in the footer lists your clones: type to narrow, `↑` `↓` to choose, `enter` to start, `esc` to cancel. It offers the repo you picked last for the same list or team first.
+
+The agent gets the `task-start` prompt and a file with the task as written in the tracker (title, link, status, priority, labels, description), so it needs no ClickUp or Linear access of its own. The prompt asks for a branch with the task's ID in its name (`CU-86abc12`, `ENG-123`), which both trackers use to link the work to the task.
 
 ### Prompts
 
-cutie sends an agent one of five messages. The built-in ones work with any agent: they ask it to read the PR or issue with `gh`, then fix, review or build it. Fix and issue agents commit locally and **never push or post to GitHub**; review agents post only as the review mode allows (see below).
+cutie sends an agent one of six messages. The built-in ones work with any agent: they ask it to read the PR or issue with `gh` (or the task's file), then fix, review or build it. Fix, issue and task agents commit locally and **never push or post to GitHub**; review agents post only as the review mode allows (see below).
 
 To use your own, put a file with the same name in `~/Library/Application Support/cutie/prompts/` (macOS) or `~/.config/cutie/prompts/` (Linux):
 
@@ -97,8 +112,9 @@ To use your own, put a file with the same name in `~/Library/Application Support
 | `review-start.md` | Starting an agent on someone else's PR |
 | `review-followup.md` | Re-reviewing: a watcher sees a re-request, or the queue reaches a re-requested PR whose agent is still open |
 | `issue-start.md` | Starting an agent on an issue assigned to you |
+| `task-start.md` | Starting an agent on a ClickUp or Linear task |
 
-PR prompts are Go templates with `{{.URL}}`, `{{.Repo}}`, `{{.Number}}`, `{{.Branch}}`, `{{.Base}}`, `{{.Author}}`, `{{.HeadShort}}` and `{{.Posting}}`; the issue prompt has `{{.URL}}`, `{{.Repo}}`, `{{.Number}}`, `{{.Title}}` and `{{.Author}}`. The review prompts must contain `{{.Posting}}`, the review mode's rule on posting, and cutie refuses to start without it. For example, to hand the work to your own subagent:
+PR prompts are Go templates with `{{.URL}}`, `{{.Repo}}`, `{{.Number}}`, `{{.Branch}}`, `{{.Base}}`, `{{.Author}}`, `{{.HeadShort}}` and `{{.Posting}}`; the issue prompt has `{{.URL}}`, `{{.Repo}}`, `{{.Number}}`, `{{.Title}}` and `{{.Author}}`; the task prompt has `{{.Source}}` (ClickUp or Linear), `{{.Ref}}`, `{{.URL}}`, `{{.Title}}` and `{{.File}}`, the task's file. The review prompts must contain `{{.Posting}}`, the review mode's rule on posting, and cutie refuses to start without it. For example, to hand the work to your own subagent:
 
 ```text
 Spawn an `orchestrator` task agent to address the review feedback on {{.URL}} (branch {{.Branch}}). Commit locally; do not push.
@@ -124,15 +140,15 @@ The mode goes out with each review prompt (`enter`, the queue, watchers). Switch
 | Key | Action |
 |---|---|
 | `↑` `↓` / `j` `k` / wheel / click | Move (`pgup` `pgdn` `home` `end` too) |
-| `enter` / click the selected row | Jump to the row's agent, or start one. On a repo row: fold it |
+| `enter` / click the selected row | Jump to the row's agent, or start one (on a task without a `CUTIE_REPO_MAP` entry, pick the repo first). On a group row: fold it |
 | click an agent in the Agents panel | Jump to its pane |
 | `p` | Send a prompt to the row's agent |
 | `x` `x` | Close the row's agent pane (the first `x` asks) |
 | `w` | Watch or unwatch the PR |
 | `a` | Add the PR you review to the review queue, or take it out |
 | `m` | Switch the PR's review mode: copilot ↔ autopilot (also mid-review) |
-| `o` | Open the PR or issue in the browser |
-| `tab` / `1` / `2` / `3` | Mine / Review / Issues |
+| `o` | Open the PR, issue or task in the browser |
+| `tab` / `1`–`5` | Mine / Review, then Issues / ClickUp / Linear as `CUTIE_TRACKERS` turns them on |
 | `/` | Filter (`esc` clears) |
 | `s` | Sort: urgent → updated → waiting |
 | `g` | Group by repo on or off |
@@ -162,7 +178,7 @@ A PR is drawn as stacked when the same author's PR branch is its base. Shared br
 
 ### Agents
 
-For `owner/repo#N`, cutie uses the herdr workspace labelled `repo` (created in the repo's clone if missing), a tab labelled `fix #N`, `review #N` or `issue #N`, and an agent named `fix-repo-N`, `rev-repo-N` or `iss-repo-N`. The name ties the agent to the PR or issue, so cutie can show its state and jump back to it. The Issues tab lists open issues assigned to you; they come with the same cheap poll as the PR list. An issue's row shows its linked PRs (`→ #N`: open, draft dim, merged green), the ones in GitHub's Development section or with "Closes #N"; the detail panel lists them with cutie's status for PRs in your lists.
+For `owner/repo#N`, cutie uses the herdr workspace labelled `repo` (created in the repo's clone if missing), a tab labelled `fix #N`, `review #N` or `issue #N`, and an agent named `fix-repo-N`, `rev-repo-N` or `iss-repo-N`. The name ties the agent to the PR or issue, so cutie can show its state and jump back to it. A ClickUp or Linear task gets a tab labelled with its ID in the workspace of its repo, and an agent named `cu-86abc12` or `lin-eng-123`. The Issues tab lists open issues assigned to you; they come with the same cheap poll as the PR list. An issue's row shows its linked PRs (`→ #N`: open, draft dim, merged green), the ones in GitHub's Development section or with "Closes #N"; the detail panel lists them with cutie's status for PRs in your lists.
 
 ### Watchers
 
@@ -176,7 +192,7 @@ herdr notifications fire when an agent starts waiting for you and when a watched
 
 ### Files
 
-cutie keeps `watches.json`, `queue.json`, `modes.json`, `sizes.json` and `prompts/` in `~/Library/Application Support/cutie/` (macOS) or `~/.config/cutie/` (Linux).
+cutie keeps `watches.json`, `queue.json`, `modes.json`, `sizes.json`, `prompts/` and `tasks/` (the files task agents read) in `~/Library/Application Support/cutie/` (macOS) or `~/.config/cutie/` (Linux).
 
 ## Project layout
 
@@ -185,6 +201,7 @@ main.go                  entry point: config, prompts, state → ui.Run
 internal/
   config/                CUTIE_* settings
   github/                PR queries through gh, status rules, rate limit
+  tracker/               ClickUp and Linear tasks assigned to you
   herdr/                 workspaces, panes, agents, notifications
   omp/                   Claude plan windows, 24h stats, per-session cost
   system/                the machine's CPU and memory use

@@ -5,6 +5,7 @@ import (
 	"github.com/rohansharmasitoula/cutie/internal/agents"
 	"github.com/rohansharmasitoula/cutie/internal/github"
 	"github.com/rohansharmasitoula/cutie/internal/herdr"
+	"github.com/rohansharmasitoula/cutie/internal/tracker"
 	"github.com/rohansharmasitoula/cutie/internal/utils"
 	"regexp"
 	"sort"
@@ -414,6 +415,8 @@ func (m model) footer() string {
 		}
 		line1 = accent.Render(" → "+name+" ") + m.input.View()
 		keys = strings.Join([]string{key("enter", "send"), key("esc", "cancel")}, "   ")
+	case inputRepo:
+		line1, keys = m.pickerFooter()
 	default:
 		if m.statusErr {
 			line1 = bad.Render(" " + m.status)
@@ -453,7 +456,7 @@ func (m model) keyHints() string {
 			add("p", "prompt")
 			add("x", "close agent")
 		case m.inflight[wk.key]:
-		case it.issue != nil || it.pr.Status.Actionable():
+		case it.issue != nil || it.task != nil || it.pr.Status.Actionable():
 			add("enter", "start agent")
 		}
 		if p := it.pr; p != nil {
@@ -493,8 +496,15 @@ func (m model) listTitle() string {
 	if m.tab == tabIssues {
 		t = "Issues assigned to you · sort " + m.sort.String()
 	}
+	if src, ok := tabSource(m.tab); ok {
+		t = src.Name() + " tasks assigned to you · sort " + m.sort.String()
+	}
 	if m.groupByUser() {
 		t += " · by author"
+	} else if m.grouped && m.tab == tabClickUp {
+		t += " · by list"
+	} else if m.grouped && m.tab == tabLinear {
+		t += " · by team"
 	} else if m.grouped {
 		t += " · by repo"
 	}
@@ -521,7 +531,14 @@ func (m model) listBody(w int) []string {
 		}
 		return n
 	}
-	tabs := tab("Mine", len(m.mine), m.tab == tabMine) + " " + tab("Review", len(m.review), m.tab == tabReview) + " " + tab("Issues", len(m.issues), m.tab == tabIssues)
+	labels := map[int]string{tabMine: "Mine", tabReview: "Review", tabIssues: "Issues", tabClickUp: "ClickUp", tabLinear: "Linear"}
+	counts := map[int]int{tabMine: len(m.mine), tabReview: len(m.review), tabIssues: len(m.issues),
+		tabClickUp: len(m.tasks[tracker.ClickUp]), tabLinear: len(m.tasks[tracker.Linear])}
+	var ts []string
+	for _, t := range m.tabs() {
+		ts = append(ts, tab(labels[t], counts[t], m.tab == t))
+	}
+	tabs := strings.Join(ts, " ")
 	var notes []string
 	if n := countNeed(m.mine); n > 0 {
 		notes = append(notes, bad.Render(fmt.Sprintf("%d need you", n)))
@@ -536,6 +553,9 @@ func (m model) listBody(w int) []string {
 
 	its := m.items()
 	if len(its) == 0 {
+		if src, ok := tabSource(m.tab); ok && m.filter == "" {
+			return append(lines, m.tasksEmpty(src))
+		}
 		msg := "nothing here"
 		if m.refreshed.IsZero() {
 			msg = "loading from GitHub…"
@@ -558,6 +578,8 @@ func (m model) renderItem(it item, selected bool, w int) string {
 		line = m.renderHeader(it, w-1)
 	case it.issue != nil:
 		line = m.renderIssue(*it.issue, w-1)
+	case it.task != nil:
+		line = m.renderTask(*it.task, w-1)
 	default:
 		line = m.renderPR(*it.pr, it.depth, w-1)
 	}
@@ -730,16 +752,22 @@ func (m model) detail(w int) (string, []string) {
 	}
 	it := m.selectedItem()
 	if it == nil {
-		return "Detail", []string{dim.Render("select a PR or issue")}
+		return "Detail", []string{dim.Render("select a PR, issue or task")}
 	}
 	if it.header {
 		if m.tab == tabIssues {
 			return it.repo, []string{kv("assigned", fmt.Sprintf("%d issue(s)", it.count))}
 		}
+		if _, ok := tabSource(m.tab); ok {
+			return it.repo, m.taskGroupDetail(*it)
+		}
 		return it.repo, m.repoSummary(it.repo)
 	}
 	if it.issue != nil {
 		return m.issueDetail(*it.issue, w)
+	}
+	if it.task != nil {
+		return m.taskDetail(*it.task, w)
 	}
 	p := *it.pr
 	var l []string
@@ -921,14 +949,14 @@ func helpLines() []string {
 		{"↑↓ j k, wheel", "move"},
 		{"click", "select; click again = enter"},
 		{"click an agent", "in the Agents panel: jump to its pane"},
-		{"enter", "jump to the row's agent, or start one"},
+		{"enter", "jump to the row's agent, or start one (a task asks which repo unless CUTIE_REPO_MAP has it)"},
 		{"p", "send a prompt to the row's agent"},
 		{"x x", "close the row's agent pane (asks first)"},
 		{"w", "watch a PR: wake the agent on new feedback / a re-request"},
 		{"a", "queue a review: agents review one PR at a time (again to unqueue)"},
 		{"m", "review mode of the PR: copilot waits for your OK, autopilot posts, approves / requests changes and opens follow-up issues (works mid-review)"},
-		{"o", "open the PR or issue in the browser"},
-		{"tab, 1, 2, 3", "Mine / Review / Issues"},
+		{"o", "open the PR, issue or task in the browser"},
+		{"tab, 1–5", "Mine / Review, then Issues / ClickUp / Linear as CUTIE_TRACKERS turns them on"},
 		{"/", "filter by text (esc clears)"},
 		{"s", "sort: urgent → updated → waiting"},
 		{"g", "group on/off"},
