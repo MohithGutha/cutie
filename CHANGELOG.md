@@ -4,9 +4,25 @@ Notable changes to cutie. The format follows [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+### Added
+
+- The top bar shows the machine's CPU and memory use, read every 3 seconds.
+- Click an agent in the Agents panel to jump to its herdr pane, including agents you started yourself.
+
 ### Changed
 
 - Building or `go install`ing cutie needs Go 1.26+ (was 1.24+), after the dependency update to bubbles v1.0.0.
+- A look of its own: a jade green and pastel palette with shades for dark and light terminals, replacing the terminal's 16 basic colours.
+- PR statuses are pills on a soft background, and red is kept for what needs you now (needs work, re-review, failed checks, open threads, a blocked agent). Autopilot is lavender; PRs untouched for days turn amber, not red.
+- The selected row keeps its colours, on a tinted background with an accent bar.
+- The footer shows only the keys that act on the selected row, on keycaps, with `?` for all of them.
+- The top bar is two rows beside a bigger, two-row "cutie": you and your budgets on the first, what needs attention and CPU and memory on the second. Its meters are thinner and it has no dividers.
+- The detail panel lists a PR's or issue's facts in a label column (status, pushed, checks, reviewers, mode, agent, …).
+- Titles show their type and scope (`Feat | Auth | `, `feat(auth): `) in grey, so the rest stands out. The active tab is underlined, and group headers end in a faint rule.
+
+### Fixed
+
+- With `NO_COLOR`, the selected row was not marked at all; the accent bar now marks it.
 
 ## [0.2.0] - 2026-11-21
 

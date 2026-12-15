@@ -8,10 +8,11 @@ import (
 	"github.com/rohansharmasitoula/cutie/internal/github"
 	"github.com/rohansharmasitoula/cutie/internal/herdr"
 	"github.com/rohansharmasitoula/cutie/internal/omp"
+	"github.com/rohansharmasitoula/cutie/internal/system"
 )
 
 // backend is everything the dashboard reads from or does to the outside world.
-// The live one talks to gh, herdr and omp; the demo one serves made-up data.
+// The live one talks to gh, herdr, omp and the machine; the demo one serves made-up data.
 // Calls run inside tea.Cmd goroutines, one poll of each kind at a time.
 type backend interface {
 	Snapshot() (github.Snapshot, error)
@@ -19,11 +20,13 @@ type backend interface {
 	Tail(agent string, lines int) ([]string, error)
 	Limits() ([]omp.Limit, error)
 	Stats() (omp.Stats, error)
+	// System is the machine's CPU and memory use.
+	System() (system.Stats, error)
 
 	// Start opens a pane in workspace ws, tab tab (rooted at dir) and starts the agent.
 	Start(ws, tab, dir, agent, kind, prompt string) error
 	Prompt(agent, text string) error
-	Focus(agent string) error
+	Focus(target string) error // an agent's name or pane ID
 	Close(pane string) error
 	Notify(title, body string) error
 	Open(url string) error
@@ -67,8 +70,9 @@ func (b *liveBackend) Agents() ([]herdr.Agent, error) {
 func (b *liveBackend) Tail(agent string, lines int) ([]string, error) {
 	return herdr.AgentTail(agent, lines)
 }
-func (b *liveBackend) Limits() ([]omp.Limit, error) { return omp.FetchLimits() }
-func (b *liveBackend) Stats() (omp.Stats, error)    { return omp.FetchStats(b.root) }
+func (b *liveBackend) Limits() ([]omp.Limit, error)  { return omp.FetchLimits() }
+func (b *liveBackend) Stats() (omp.Stats, error)     { return omp.FetchStats(b.root) }
+func (b *liveBackend) System() (system.Stats, error) { return system.Fetch() }
 
 func (b *liveBackend) Start(ws, tab, dir, agent, kind, prompt string) error {
 	pane, err := herdr.FreePane(ws, tab, dir)
@@ -114,6 +118,7 @@ func (b *demoBackend) Agents() ([]herdr.Agent, error) {
 func (b *demoBackend) Tail(agent string, _ int) ([]string, error) { return demoTail(agent), nil }
 func (b *demoBackend) Limits() ([]omp.Limit, error)               { l, _, _ := demoUsage(); return l, nil }
 func (b *demoBackend) Stats() (omp.Stats, error)                  { _, s, _ := demoUsage(); return s, nil }
+func (b *demoBackend) System() (system.Stats, error)              { return demoSystem(), nil }
 func (b *demoBackend) Start(_, _, _, _, _, _ string) error        { return nil }
 func (b *demoBackend) Prompt(string, string) error                { return nil }
 func (b *demoBackend) Focus(string) error                         { return nil }

@@ -10,6 +10,7 @@ import (
 	"github.com/rohansharmasitoula/cutie/internal/herdr"
 	"github.com/rohansharmasitoula/cutie/internal/omp"
 	"github.com/rohansharmasitoula/cutie/internal/state"
+	"github.com/rohansharmasitoula/cutie/internal/system"
 	"os"
 	"path/filepath"
 	"sort"
@@ -24,6 +25,8 @@ const (
 	agentPollInterval = 3 * time.Second
 	limitPollInterval = 60 * time.Second
 	statsPollInterval = 5 * time.Minute
+	// systemPollInterval is also the window CPU use is averaged over.
+	systemPollInterval = 3 * time.Second
 	// releasePollInterval is how often cutie looks for a newer release of itself.
 	releasePollInterval = 12 * time.Hour
 	tailLines           = 12
@@ -55,10 +58,15 @@ type statsMsg struct {
 	stats omp.Stats
 	err   error
 }
+type systemMsg struct {
+	stats system.Stats
+	err   error
+}
 type ghTickMsg struct{}
 type agentTickMsg struct{}
 type limitTickMsg struct{}
 type statsTickMsg struct{}
+type systemTickMsg struct{}
 type releaseTickMsg struct{}
 
 // releaseMsg carries the latest release tag; "" when it couldn't be read (offline, or
@@ -105,6 +113,8 @@ type model struct {
 	byName  map[string]herdr.Agent
 	limits  []omp.Limit
 	stats   *omp.Stats
+	sys     *system.Stats // machine CPU and memory; nil until the first reading
+	sysErr  bool          // the last reading failed; its error was shown once
 	watches state.Watches
 	queue   state.Queue // review PRs waiting for the running review to finish
 	// queueAfter is the earliest time the queue may pick its next review.
@@ -121,6 +131,7 @@ type model struct {
 	// view state
 	tab        int // tabMine, tabReview or tabIssues
 	grouped    bool
+	byUser     bool // Review tab: group by PR author instead of repo
 	sort       sortMode
 	hideBots   bool
 	hideDrafts bool
@@ -153,7 +164,7 @@ func newModel(cfg config.Config, ps agents.Prompts, w state.Watches, q state.Que
 	m := model{
 		cfg: cfg, prompts: ps, be: newBackend(cfg), watches: w, queue: q, modes: md, sizes: s,
 		inflight: map[string]bool{}, byName: map[string]herdr.Agent{}, collapsed: map[string]bool{},
-		grouped: true, hideBots: true, loading: true, input: in,
+		grouped: true, byUser: true, hideBots: true, loading: true, input: in,
 	}
 	if cfg.Demo { // never show or overwrite the user's real watches, queue and modes
 		mine, _ := demoPRs()
@@ -227,11 +238,12 @@ func (m *model) pruneModes() {
 }
 
 // Init loads everything once and starts one tick loop per data source. Ticks are only
-// rescheduled by their own handler, so manual refreshes never add loops.
+// rescheduled by their own handler, so manual refreshes never add loops. System stats
+// wait for their first tick: CPU use is averaged since the previous reading.
 func (m model) Init() tea.Cmd {
 	return tea.Batch(m.fetchPRs(), m.fetchLimits(), m.fetchStats(), m.fetchRelease(),
 		func() tea.Msg { return agentTickMsg{} },
-		m.tick(ghTickMsg{}), m.tick(limitTickMsg{}), m.tick(statsTickMsg{}), m.tick(releaseTickMsg{}))
+		m.tick(ghTickMsg{}), m.tick(limitTickMsg{}), m.tick(statsTickMsg{}), m.tick(systemTickMsg{}), m.tick(releaseTickMsg{}))
 }
 
 func (m model) tick(msg tea.Msg) tea.Cmd {
@@ -243,6 +255,8 @@ func (m model) tick(msg tea.Msg) tea.Cmd {
 		d = limitPollInterval
 	case statsTickMsg:
 		d = statsPollInterval
+	case systemTickMsg:
+		d = systemPollInterval
 	case releaseTickMsg:
 		d = releasePollInterval
 	}
@@ -315,6 +329,14 @@ func (m model) fetchStats() tea.Cmd {
 	return func() tea.Msg {
 		s, err := be.Stats()
 		return statsMsg{s, err}
+	}
+}
+
+func (m model) fetchSystem() tea.Cmd {
+	be := m.be
+	return func() tea.Msg {
+		s, err := be.System()
+		return systemMsg{s, err}
 	}
 }
 
@@ -402,6 +424,17 @@ func (it item) work() (work, bool) {
 
 func (m model) collapseKey(repo string) string { return fmt.Sprintf("%d/%s", m.tab, repo) }
 
+// groupByUser reports whether the PR list is grouped by author rather than repo.
+func (m model) groupByUser() bool { return m.grouped && m.byUser && m.tab == tabReview }
+
+// groupKey is the header a PR sits under: "@author" or the repo name.
+func (m model) groupKey(p github.PR) string {
+	if m.groupByUser() {
+		return "@" + p.Author
+	}
+	return p.RepoName
+}
+
 func (m model) visiblePRs() []github.PR {
 	src := m.mine
 	if m.tab == tabReview {
@@ -479,7 +512,7 @@ func (m model) items() []item {
 	byRepo := map[string][]*github.PR{}
 	var repos []string
 	for i := range prs {
-		r := prs[i].RepoName
+		r := m.groupKey(prs[i])
 		if _, ok := byRepo[r]; !ok {
 			repos = append(repos, r)
 		}
@@ -1066,6 +1099,16 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 		}
 		m.stats = &msg.stats
 
+	case systemMsg:
+		if msg.err != nil {
+			if !m.sysErr { // polled every few seconds: report a failure once, not each time
+				m.setStatus("system stats: "+msg.err.Error(), true)
+			}
+			m.sys, m.sysErr = nil, true
+			return m, nil
+		}
+		m.sys, m.sysErr = &msg.stats, false
+
 	case ghTickMsg:
 		if m.loading {
 			return m, m.tick(msg) // previous poll still running
@@ -1086,6 +1129,8 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 		return m, tea.Batch(m.fetchLimits(), m.tick(msg))
 	case statsTickMsg:
 		return m, tea.Batch(m.fetchStats(), m.tick(msg))
+	case systemTickMsg:
+		return m, tea.Batch(m.fetchSystem(), m.tick(msg))
 	case releaseTickMsg:
 		return m, tea.Batch(m.fetchRelease(), m.tick(msg))
 	case releaseMsg:
@@ -1132,6 +1177,19 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 				}
 				m.cursor = row
 				return m, m.tailCmd()
+			}
+			if a, ok := m.agentAt(msg.X, msg.Y); ok {
+				// By pane ID: agents you started yourself have no name.
+				target := a.PaneID
+				if target == "" {
+					target = a.Name
+				}
+				if err := m.be.Focus(target); err != nil {
+					m.setStatus(err.Error(), true)
+				} else {
+					m.setStatus("jumped to "+a.Label(), false)
+				}
+				return m, nil
 			}
 		}
 
@@ -1280,6 +1338,10 @@ func (m model) updateKey(msg tea.KeyMsg) (model, tea.Cmd) {
 		m.setStatus("sort: "+m.sort.String(), false)
 	case "g":
 		m.grouped = !m.grouped
+		m.cursor = 0
+	case "u":
+		m.byUser = !m.byUser
+		m.grouped = true
 		m.cursor = 0
 	case "b":
 		m.hideBots = !m.hideBots

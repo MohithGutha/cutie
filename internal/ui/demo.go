@@ -9,6 +9,7 @@ import (
 	"github.com/rohansharmasitoula/cutie/internal/github"
 	"github.com/rohansharmasitoula/cutie/internal/herdr"
 	"github.com/rohansharmasitoula/cutie/internal/omp"
+	"github.com/rohansharmasitoula/cutie/internal/system"
 )
 
 // Demo mode (CUTIE_DEMO=1) shows made-up PRs, agents and usage, and calls neither
@@ -122,6 +123,11 @@ func demoUsage() ([]omp.Limit, omp.Stats, github.RateLimit) {
 		Folders: []omp.Share{{Name: "api", Cost: 29.4}, {Name: "web", Cost: 12.1}, {Name: "infra", Cost: 6.7}},
 	}
 	return limits, stats, github.RateLimit{Remaining: 4870, Limit: 5000, ResetAt: now.Add(41 * time.Minute)}
+}
+
+// demoSystem is a busy 32 GB laptop.
+func demoSystem() system.Stats {
+	return system.Stats{CPU: 0.37, MemUsed: 21_900 << 20, MemTotal: 32 << 30}
 }
 
 func demoEvents() []Event {

@@ -20,12 +20,13 @@ cutie lists your open PRs and the PRs waiting for your review, tells you which o
 | 📋 **One inbox for PRs and issues** | Your open PRs, the ones waiting for your review and the issues assigned to you, in three tabs grouped by repo. Stacked PRs nest under the PR they build on. |
 | 🎯 **Only what needs you** | A PR is flagged when a reviewer is waiting on your reply or commented after your last push. Threads you've already answered stay quiet. |
 | ⚡ **An agent in one keystroke** | Press `enter` on a PR or an issue: cutie opens the repo in herdr, starts a coding agent in its own tab and hands it the work. Press it again to jump there. |
-| 👀 **See every agent at work** | Each agent's status, cost and latest output, right beside the PR's checks, reviewers and open threads. |
+| 👀 **See every agent at work** | Each agent's status, cost and latest output, right beside the PR's checks, reviewers and open threads. Click one in the Agents panel to jump to its pane. |
 | 🔔 **Watchers** | Watch a PR and its agent wakes up by itself when reviewers reply to yours; when the author re-requests your review on one you're reviewing, it joins the review queue. |
 | ✈️ **Copilot or autopilot reviews** | Per PR you review: the agent drafts the review and waits for your OK, or posts it with a verdict and opens follow-up issues by itself. `m` switches, even mid-review. |
 | 💸 **Claude usage, always visible** | Your 5 hour and 7 day limits with reset timers, 24h spend, tokens per hour and model split. Watchers and the review queue pause before you run out. |
+| 🖥️ **Your machine's load** | CPU and memory use in the top bar, updated every 3 seconds, so you see when your agents are straining the laptop. |
 | 🪶 **Light on GitHub** | One tiny query a minute; full details only for PRs that changed, so your API budget lasts. |
-| 🖱️ **Mouse or keyboard** | Click rows, drag borders to resize panels, filter, sort and fold repos. |
+| 🖱️ **Mouse or keyboard** | Click rows, click an agent to jump to it, drag borders to resize panels, filter, sort and fold repos. |
 
 ## Requirements
 
@@ -124,6 +125,7 @@ The mode goes out with each review prompt (`enter`, the queue, watchers). Switch
 |---|---|
 | `↑` `↓` / `j` `k` / wheel / click | Move (`pgup` `pgdn` `home` `end` too) |
 | `enter` / click the selected row | Jump to the row's agent, or start one. On a repo row: fold it |
+| click an agent in the Agents panel | Jump to its pane |
 | `p` | Send a prompt to the row's agent |
 | `x` `x` | Close the row's agent pane (the first `x` asks) |
 | `w` | Watch or unwatch the PR |
@@ -185,6 +187,7 @@ internal/
   github/                PR queries through gh, status rules, rate limit
   herdr/                 workspaces, panes, agents, notifications
   omp/                   Claude plan windows, 24h stats, per-session cost
+  system/                the machine's CPU and memory use
   agents/                agent names, watch triggers, prompt templates
   state/                 watches, review queue, review modes and panel sizes on disk
   ui/                    Bubble Tea model, views, demo data
