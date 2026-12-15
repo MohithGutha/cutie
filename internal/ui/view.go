@@ -579,7 +579,7 @@ func (m model) renderItem(it item, selected bool, w int) string {
 	case it.issue != nil:
 		line = m.renderIssue(*it.issue, w-1)
 	case it.task != nil:
-		line = m.renderTask(*it.task, w-1)
+		line = m.renderTask(it, w-1)
 	default:
 		line = m.renderPR(*it.pr, it.depth, w-1)
 	}

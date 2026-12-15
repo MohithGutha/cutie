@@ -1,7 +1,10 @@
 package ui
 
 import (
+	"fmt"
+	"strings"
 	"testing"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/rohansharmasitoula/cutie/internal/agents"
@@ -146,5 +149,45 @@ func TestTabSkipsTabsThatAreOff(t *testing.T) {
 	m, _ = press(t, m, "1", "4")
 	if m.tab != tabMine {
 		t.Errorf("4 with three tabs moved to tab %d, want no change", m.tab)
+	}
+}
+
+func TestSubtasksNestUnderTheirParent(t *testing.T) {
+	now := time.Now()
+	task := func(id, parent, group string, order float64, prio int, age time.Duration) tracker.Task {
+		return tracker.Task{Source: tracker.ClickUp, ID: id, Ref: "CU-" + id, Title: id, Parent: parent, Group: group,
+			Order: order, Priority: prio, UpdatedAt: now.Add(-age)}
+	}
+	m := model{grouped: true, collapsed: map[string]bool{}, tab: tabClickUp, cfg: config.Config{ClickUp: true}, tasks: map[tracker.Source][]tracker.Task{
+		tracker.ClickUp: {
+			task("br2", "br", "Board", 2, 1, time.Minute), // urgent and fresh, but subtasks keep ClickUp's order
+			task("br", "", "Board", 0, 3, time.Hour),
+			task("br1", "br", "Board", 1, 0, 3*time.Hour),
+			task("br1a", "br1", "Board", 0, 0, 3*time.Hour), // a subtask of a subtask
+			task("x", "", "Other", 0, 2, 2*time.Hour),
+			task("x1", "x", "Board", 0, 0, time.Hour),             // in another list than its parent
+			task("lone", "elsewhere", "Board", 0, 0, time.Minute), // its parent is not assigned to you
+		},
+	}}
+	got := func() string {
+		var rows []string
+		for _, it := range m.items() {
+			if it.header {
+				rows = append(rows, "["+it.repo+"]")
+				continue
+			}
+			rows = append(rows, fmt.Sprintf("%s:%d:%d", it.task.ID, it.depth, it.subs))
+		}
+		return strings.Join(rows, " ")
+	}
+	want := "[Board] br:0:2 br1:1:1 br1a:2:0 br2:1:0 lone:0:0 [Other] x:0:1 x1:1:0"
+	if g := got(); g != want {
+		t.Errorf("rows\n got %s\nwant %s", g, want)
+	}
+
+	// A filter that hides the parent leaves its subtasks at the top level.
+	m.filter = "br1"
+	if g, want := got(), "[Board] br1:0:1 br1a:1:0"; g != want {
+		t.Errorf("filtered rows\n got %s\nwant %s", g, want)
 	}
 }

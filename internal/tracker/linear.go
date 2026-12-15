@@ -27,7 +27,8 @@ const linearQuery = `query($after: String) {
   viewer {
     assignedIssues(first: 100, after: $after, orderBy: updatedAt, filter: { state: { type: { nin: ["completed", "canceled"] } } }) {
       nodes {
-        id identifier title url description priority createdAt updatedAt dueDate
+        id identifier title url description priority createdAt updatedAt dueDate subIssueSortOrder
+        parent { id }
         state { name type }
         team { key name }
         project { name }
@@ -68,6 +69,10 @@ type linearIssue struct {
 	Creator *struct {
 		DisplayName string `json:"displayName"`
 	} `json:"creator"`
+	Parent *struct {
+		ID string `json:"id"`
+	} `json:"parent"`
+	SubIssueSortOrder float64 `json:"subIssueSortOrder"`
 }
 
 // Tasks lists the open issues assigned to you.
@@ -119,6 +124,10 @@ func convertLinear(r linearIssue) Task {
 		Source: Linear, ID: r.ID, Ref: r.Identifier, Title: r.Title, URL: r.URL,
 		Status: r.State.Name, Started: r.State.Type == "started", Priority: int(r.Priority),
 		Group: r.Team.Key, Description: r.Description, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
+		Order: r.SubIssueSortOrder,
+	}
+	if r.Parent != nil {
+		t.Parent = r.Parent.ID
 	}
 	t.Due, _ = time.ParseInLocation(time.DateOnly, r.DueDate, time.Local)
 	if r.Creator != nil {

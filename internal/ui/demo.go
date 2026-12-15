@@ -104,8 +104,16 @@ func demoTasks(src tracker.Source) []tracker.Task {
 		invoice := task("86b0k2x", "Feat | Billing | Invoice PDFs with the customer's tax ID", "in progress", true, 2, "Billing", 2*time.Hour,
 			"Finance needs the customer's tax ID on every invoice PDF.\n\nAcceptance:\n- the tax ID under the billing address\n- left out when the customer has none\n- the PDF snapshot test updated")
 		invoice.Due, invoice.Labels = day(1), []string{"backend"}
+		subtask := func(id, title, status string, started bool, order float64) tracker.Task {
+			t := task(id, title, status, started, 0, "Billing", 3*time.Hour, "Part of CU-86b0k2x: "+invoice.Title+".")
+			t.Parent, t.Order = invoice.ID, order
+			return t
+		}
 		return []tracker.Task{
 			invoice,
+			subtask("86b0k3a", "Store the tax ID on the customer", "in review", true, 1),
+			subtask("86b0k3b", "Print it under the billing address", "in progress", true, 2),
+			subtask("86b0k3c", "Update the PDF snapshot test", "to do", false, 3),
 			task("86b0m4q", "Fix | Billing | Proration is off by a day on plan changes", "to do", false, 1, "Billing", 40*time.Minute,
 				"A customer moving plans mid-month is charged one day twice."),
 			task("86b0p7r", "Welcome email links to the old docs", "to do", false, 0, "Onboarding", 50*time.Hour,

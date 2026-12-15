@@ -90,7 +90,9 @@ CUTIE_DEMO=1 cutie
 
 ### ClickUp and Linear
 
-With `CUTIE_TRACKERS=github,clickup,linear` and the two keys set, cutie adds a ClickUp tab and a Linear tab after Issues. Each lists the open tasks assigned to you (ClickUp across all your workspaces, subtasks included), grouped by ClickUp list or Linear team, with status, priority, due date and labels, and refreshes every `CUTIE_INTERVAL`. cutie only reads: it never changes a task.
+With `CUTIE_TRACKERS=github,clickup,linear` and the two keys set, cutie adds a ClickUp tab and a Linear tab after Issues. Each lists the open tasks assigned to you (ClickUp across all your workspaces), grouped by ClickUp list or Linear team, with status, priority, due date and labels, and refreshes every `CUTIE_INTERVAL`. cutie only reads: it never changes a task.
+
+Subtasks (Linear sub-issues) nest under their parent with `└`, in the tracker's own order, while the sort orders the top level. A parent's row counts its subtasks (`7 sub`) and its detail lists them; a subtask's detail names its parent. A subtask whose parent isn't assigned to you, or is hidden by the filter, stands on its own, marked `↳`.
 
 A task has no repo, so `enter` needs to know where its agent works:
 

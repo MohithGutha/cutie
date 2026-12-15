@@ -144,10 +144,68 @@ func (m model) visibleTasks(src tracker.Source) []tracker.Task {
 }
 
 // taskItems lists a tracker's tasks, under a header per ClickUp list or Linear team
-// when grouped.
+// when grouped. Subtasks nest under their parent in the tracker's own order and follow
+// it into its group; the sort orders the top level. A subtask whose parent is not
+// listed (not assigned to you, or hidden by the filter) stands at the top level.
 func (m model) taskItems(src tracker.Source) []item {
 	ts := m.visibleTasks(src)
-	return m.groupRows(len(ts), func(k int) string { return ts[k].Group }, func(k int) item { return item{task: &ts[k]} })
+	listed := map[string]bool{}
+	for _, t := range ts {
+		listed[t.ID] = true
+	}
+	kids := map[string][]int{}
+	var roots []int
+	for k, t := range ts {
+		if t.Parent != "" && t.Parent != t.ID && listed[t.Parent] {
+			kids[t.Parent] = append(kids[t.Parent], k)
+		} else {
+			roots = append(roots, k)
+		}
+	}
+	for _, ks := range kids {
+		sort.SliceStable(ks, func(a, b int) bool { return ts[ks[a]].Order < ts[ks[b]].Order })
+	}
+
+	type row struct {
+		k, depth int
+		group    string
+	}
+	var rows []row
+	seen := make([]bool, len(ts))
+	var walk func(k, depth int, group string)
+	walk = func(k, depth int, group string) {
+		if seen[k] {
+			return
+		}
+		seen[k] = true
+		rows = append(rows, row{k, depth, group})
+		for _, c := range kids[ts[k].ID] {
+			walk(c, depth+1, group)
+		}
+	}
+	for _, k := range roots {
+		walk(k, 0, ts[k].Group)
+	}
+	for k := range ts { // a parent loop, which a tracker should never send, still lists
+		walk(k, 0, ts[k].Group)
+	}
+	return m.groupRows(len(rows), func(i int) string { return rows[i].group }, func(i int) item {
+		r := rows[i]
+		return item{task: &ts[r.k], depth: r.depth, subs: len(kids[ts[r.k].ID])}
+	})
+}
+
+// subtasks are t's subtasks among all the tracker's tasks (the filter aside), in the
+// tracker's order.
+func (m model) subtasks(t tracker.Task) []tracker.Task {
+	var out []tracker.Task
+	for _, x := range m.tasks[t.Source] {
+		if x.Parent == t.ID && x.ID != t.ID {
+			out = append(out, x)
+		}
+	}
+	sort.SliceStable(out, func(a, b int) bool { return out[a].Order < out[b].Order })
+	return out
 }
 
 func taskWork(t tracker.Task) work {
@@ -357,10 +415,20 @@ func dueMark(t tracker.Task, now time.Time) string {
 	return dim.Render("due " + t.Due.Local().Format("Jan 2"))
 }
 
-func (m model) renderTask(t tracker.Task, w int) string {
+// renderTask draws a task row: subtasks indented under their parent with └, a parent's
+// subtask count on the right, and ↳ on a subtask whose parent is not listed.
+func (m model) renderTask(it item, w int) string {
+	t := *it.task
 	ref := t.Ref
-	if !m.grouped && t.Source == tracker.ClickUp && t.Group != "" {
+	if !m.grouped && t.Source == tracker.ClickUp && t.Group != "" && it.depth == 0 {
 		ref = t.Group + " " + ref // a Linear ref already starts with its team
+	}
+	indent := ""
+	switch {
+	case it.depth > 0:
+		indent = strings.Repeat("  ", it.depth-1) + dim.Render("└ ")
+	case t.Parent != "":
+		indent = dim.Render("↳ ")
 	}
 	right := m.agentCell(taskWork(t))
 	for _, s := range []string{priorityMark(t), dueMark(t, time.Now())} {
@@ -371,9 +439,12 @@ func (m model) renderTask(t tracker.Task, w int) string {
 	if len(t.Labels) > 0 {
 		right = append(right, fg(cLavender, strings.Join(t.Labels, ",")))
 	}
+	if it.subs > 0 {
+		right = append(right, dim.Render(fmt.Sprintf("%d sub", it.subs)))
+	}
 	right = append(right, waitStyle(time.Since(t.UpdatedAt)).Render(utils.Ago(t.UpdatedAt)))
 
-	left := fmt.Sprintf("  %s %s %s", utils.Fit(taskPill(t), pillW), bold.Render(ref), prettyTitle(t.Title, plain))
+	left := fmt.Sprintf("  %s %s%s %s", utils.Fit(taskPill(t), pillW), indent, bold.Render(ref), prettyTitle(t.Title, plain))
 	return utils.Spread(left, strings.Join(right, "  "), w)
 }
 
@@ -408,6 +479,22 @@ func (m model) taskDetail(t tracker.Task, w int) (string, []string) {
 	}
 	if len(t.Labels) > 0 {
 		l = append(l, kv("labels", fg(cLavender, strings.Join(t.Labels, " · "))))
+	}
+	if t.Parent != "" {
+		parent := dim.Render("not assigned to you")
+		for _, p := range m.tasks[t.Source] {
+			if p.ID == t.Parent {
+				parent = bold.Render(p.Ref) + " " + prettyTitle(p.Title, plain)
+			}
+		}
+		l = append(l, kv("parent", parent))
+	}
+	for i, s := range m.subtasks(t) {
+		label := ""
+		if i == 0 {
+			label = "subtasks"
+		}
+		l = append(l, kv(label, utils.Fit(taskPill(s), pillW)+" "+bold.Render(s.Ref)+" "+prettyTitle(s.Title, plain)))
 	}
 	l = append(l, m.repoLine(t))
 	l = append(l, m.agentLines(taskWork(t), "an agent on the task")...)

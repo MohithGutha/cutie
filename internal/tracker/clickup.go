@@ -1,10 +1,12 @@
 package tracker
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -106,6 +108,10 @@ type clickUpTask struct {
 		Hidden bool `json:"hidden"` // a list outside any folder sits in a hidden one
 	} `json:"folder"`
 	Space clickUpPlace `json:"space"`
+	// Parent is the parent task's ID for a subtask, null at the top.
+	Parent *string `json:"parent"`
+	// OrderIndex is ClickUp's own order, a decimal sent as a string ("10001797333609.19…").
+	OrderIndex json.RawMessage `json:"orderindex"`
 }
 
 type clickUpPlace struct {
@@ -162,6 +168,10 @@ func convertClickUp(r clickUpTask, space string) Task {
 	if t.Description == "" {
 		t.Description = r.Description
 	}
+	if r.Parent != nil {
+		t.Parent = *r.Parent
+	}
+	t.Order, _ = strconv.ParseFloat(strings.Trim(string(r.OrderIndex), `"`), 64)
 	if r.Priority != nil {
 		t.Priority, _ = strconv.Atoi(r.Priority.ID)
 	}

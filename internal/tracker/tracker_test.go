@@ -48,6 +48,8 @@ func clickUpServer(t *testing.T, userFails *int) *httptest.Server {
 					"space": map[string]any{"id": "S1"}, "tags": []any{map[string]any{"name": "backend"}}, // tasks carry no space name
 				}
 				tasks[1]["custom_id"] = "DEV-42"
+				tasks[1]["parent"] = "86abc12"
+				tasks[1]["orderindex"] = "10001797333609.19159800000000000000000000000000" // as ClickUp sends it
 			} else {
 				tasks = []map[string]any{
 					{"id": "done1", "status": map[string]any{"type": "done"}},
@@ -94,6 +96,9 @@ func TestClickUpListsOpenTasksAcrossPages(t *testing.T) {
 	}
 	if tasks[1].Ref != "DEV-42" || tasks[2].Ref != "CU-p0t2" {
 		t.Errorf("refs = %s, %s: want the custom ID when set, else CU-<id>", tasks[1].Ref, tasks[2].Ref)
+	}
+	if tasks[1].Parent != "86abc12" || tasks[1].Order < 10001797333609 || tasks[1].Order > 10001797333610 || first.Parent != "" {
+		t.Errorf("subtask parent %q order %v, top-level parent %q: want 86abc12, ClickUp's orderindex, none", tasks[1].Parent, tasks[1].Order, first.Parent)
 	}
 }
 
@@ -154,7 +159,8 @@ func linearServer(t *testing.T, fail string) *httptest.Server {
 				t.Errorf("after = %q, want the first page's end cursor", *req.Variables.After)
 			}
 			issue = `{"id":"u2","identifier":"WEB-7","title":"Dark mode","state":{"name":"Todo","type":"unstarted"},
-				"team":{"key":"WEB","name":"Web"},"project":null,"labels":{"nodes":[]},"creator":null}`
+				"team":{"key":"WEB","name":"Web"},"project":null,"labels":{"nodes":[]},"creator":null,
+				"parent":{"id":"u1"},"subIssueSortOrder":-12.5}`
 			page = `{"hasNextPage":false,"endCursor":"c2"}`
 		}
 		fmt.Fprintf(w, `{"data":{"viewer":{"assignedIssues":{"nodes":[%s],"pageInfo":%s}}}}`, issue, page)
@@ -186,6 +192,9 @@ func TestLinearListsIssuesAcrossPages(t *testing.T) {
 	}
 	if b.Started || b.Creator != "" || strings.Join(b.Places, ",") != "WEB,Web" || !b.Due.IsZero() {
 		t.Errorf("second = %+v: want to do, no creator, no project, no due date", b)
+	}
+	if a.Parent != "" || b.Parent != "u1" || b.Order != -12.5 {
+		t.Errorf("parents %q, %q, order %v: want none, u1 (the sub-issue's parent), -12.5", a.Parent, b.Parent, b.Order)
 	}
 }
 

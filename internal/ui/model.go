@@ -412,7 +412,8 @@ type item struct {
 	pr     *github.PR
 	issue  *github.Issue
 	task   *tracker.Task
-	depth  int // stack depth inside a repo group
+	depth  int // stack depth inside a repo group, or subtask depth
+	subs   int // a task's listed subtasks
 }
 
 // work is what an agent works on, a PR, an issue or a task, as the agent actions need it.

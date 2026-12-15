@@ -55,6 +55,10 @@ type Task struct {
 	CreatedAt   time.Time
 	UpdatedAt   time.Time
 	Due         time.Time // zero when there is no due date
+	// Parent is the ID of the task this one is a subtask (sub-issue) of; "" at the top.
+	Parent string
+	// Order is the tracker's own order among sibling subtasks, lowest first.
+	Order float64
 }
 
 // Key identifies a task across refreshes and trackers.
