@@ -4,6 +4,8 @@ Notable changes to cutie. The format follows [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-17
+
 ### Added
 
 - ClickUp and Linear tabs: the open tasks assigned to you, grouped by list or team, with status, priority, due date and labels. Turn them on with `CUTIE_TRACKERS=github,clickup,linear` and `CLICKUP_API_TOKEN` / `LINEAR_API_KEY`; GitHub issues stay on by default and can be turned off.
@@ -75,7 +77,8 @@ Notable changes to cutie. The format follows [Keep a Changelog](https://keepacha
 
 - First release: the PR dashboard with herdr agents, Claude usage from omp, watchers, configurable prompts and agent kind, demo mode and CI.
 
-[Unreleased]: https://github.com/rohansharmasitoula/cutie/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/rohansharmasitoula/cutie/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/rohansharmasitoula/cutie/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/rohansharmasitoula/cutie/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/rohansharmasitoula/cutie/compare/v0.1.3...v0.2.0
 [0.1.3]: https://github.com/rohansharmasitoula/cutie/compare/v0.1.2...v0.1.3
