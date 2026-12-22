@@ -7,6 +7,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/muesli/termenv"
+	"github.com/rohansharmasitoula/cutie/internal/config"
 	"github.com/rohansharmasitoula/cutie/internal/herdr"
 	"github.com/rohansharmasitoula/cutie/internal/state"
 )
@@ -29,7 +30,7 @@ func TestAgentAtMatchesTheScreen(t *testing.T) {
 		found := false
 		for y, line := range screen {
 			i := strings.Index(line, "● "+a.Label())
-			if i < 0 || ansi.StringWidth(line[:i]) < m.leftW() {
+			if i < 0 || !m.panels().agents.contains(ansi.StringWidth(line[:i]), y) {
 				continue // not in the Agents panel
 			}
 			found = true
@@ -61,6 +62,31 @@ func withColor(t *testing.T) {
 		lipgloss.SetColorProfile(profile)
 		lipgloss.SetHasDarkBackground(dark)
 	})
+}
+
+func TestAnimatedLogoKeepsItsTextAndHonorsReducedMotion(t *testing.T) {
+	withColor(t)
+	m := model{}
+	first := m.logoLine(logo[0])
+	m.logoFrame = 1
+	second := m.logoLine(logo[0])
+	if first == second {
+		t.Fatal("the wordmark did not change between animation frames")
+	}
+	for _, frame := range []string{first, second, m.logoLine(logo[1])} {
+		if ansi.StringWidth(frame) != ansi.StringWidth(logo[0]) {
+			t.Fatal("the animation changed the wordmark width")
+		}
+	}
+	if ansi.Strip(first) != logo[0] || ansi.Strip(second) != logo[0] {
+		t.Fatal("the animation changed the wordmark text")
+	}
+	m.cfg = config.Config{NoAnimation: true}
+	still := m.logoLine(logo[0])
+	m.logoFrame = 2
+	if m.logoLine(logo[0]) != still {
+		t.Fatal("reduced motion did not keep the wordmark static")
+	}
 }
 
 func TestSelectRowTintSurvivesInnerStyles(t *testing.T) {

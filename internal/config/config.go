@@ -12,14 +12,15 @@ import (
 )
 
 type Config struct {
-	Root      string        // folder that holds one clone per repo, named after the repo
-	Interval  time.Duration // GitHub refresh interval
-	Guard     float64       // pause watchers when the 5 hour Claude window passes this fraction
-	WatchGap  time.Duration // minimum time between watcher runs
-	AgentKind string        // herdr agent kind started for PRs: omp, claude, codex, …
-	HasOmp    bool          // omp is installed, so Claude usage and costs can be shown
-	Demo      bool          // CUTIE_DEMO=1: made-up data, no GitHub, herdr or omp calls
-	DemoHerdr bool          // CUTIE_DEMO=herdr: made-up data, but real herdr panes with scripted agents
+	Root        string        // folder that holds one clone per repo, named after the repo
+	Interval    time.Duration // GitHub refresh interval
+	Guard       float64       // pause watchers when the 5 hour Claude window passes this fraction
+	WatchGap    time.Duration // minimum time between watcher runs
+	AgentKind   string        // herdr agent kind started for PRs: omp, claude, codex, …
+	HasOmp      bool          // omp is installed, so Claude usage and costs can be shown
+	Demo        bool          // CUTIE_DEMO=1: made-up data, no GitHub, herdr or omp calls
+	DemoHerdr   bool          // CUTIE_DEMO=herdr: made-up data, but real herdr panes with scripted agents
+	NoAnimation bool          // CUTIE_NO_ANIMATION=1 keeps the header static
 
 	// The task lists shown as tabs, from CUTIE_TRACKERS: GitHub issues (on by default),
 	// ClickUp and Linear.
@@ -44,6 +45,7 @@ func Load() (Config, error) {
 		WatchGap:  30 * time.Minute,
 		AgentKind: os.Getenv("CUTIE_AGENT"),
 	}
+	c.NoAnimation = os.Getenv("CUTIE_NO_ANIMATION") == "1"
 	if c.Root == "" {
 		home, err := os.UserHomeDir()
 		if err != nil {

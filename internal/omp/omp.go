@@ -1,4 +1,4 @@
-// Package omp reads Claude usage from omp: plan windows, 24h stats and per-session cost.
+// Package omp reads usage from omp: Claude and GPT plan windows, 24h stats and per-session cost.
 package omp
 
 import (
@@ -15,48 +15,112 @@ import (
 	"time"
 )
 
-// Limit is one Claude plan window (5 hour or 7 day) from `omp usage`.
+// Limit is one plan window (5 hour or 7 day) from `omp usage`.
 type Limit struct {
 	Window   string // "5h", "7d"
 	Used     float64
-	ResetsAt time.Time
+	ResetsAt time.Time // zero when not reported
+}
+
+// Account is one logged-in GPT account and its plan windows.
+type Account struct {
+	Email     string
+	Plan      string // "plus", "team", …; "" when not reported
+	FetchedAt time.Time
+	Limits    []Limit
+}
+
+// report is one account in `omp usage --json`.
+type report struct {
+	FetchedAt int64 `json:"fetchedAt"`
+	Metadata  struct {
+		Email    string `json:"email"`
+		PlanType string `json:"planType"`
+	} `json:"metadata"`
+	Limits []reportLimit `json:"limits"`
+}
+
+type reportLimit struct {
+	ID    string `json:"id"`
+	Scope struct {
+		Shared bool `json:"shared"` // counts every model, not one model's own window
+	} `json:"scope"`
+	Window struct {
+		ID       string `json:"id"`
+		ResetsAt int64  `json:"resetsAt"`
+	} `json:"window"`
+	Amount struct {
+		UsedFraction *float64 `json:"usedFraction"`
+	} `json:"amount"`
+}
+
+// limit converts a window; ok is false when its use was not reported. omp keeps each
+// account's last report, which can be hours old; a window whose reset time has passed
+// since then has started over, so it counts as unused.
+func (l reportLimit) limit(now time.Time) (lim Limit, ok bool) {
+	if l.Amount.UsedFraction == nil {
+		return Limit{}, false
+	}
+	lim = Limit{Window: l.Window.ID, Used: *l.Amount.UsedFraction}
+	if l.Window.ResetsAt > 0 {
+		lim.ResetsAt = time.UnixMilli(l.Window.ResetsAt)
+		if now.After(lim.ResetsAt) {
+			lim.Used = 0
+		}
+	}
+	return lim, true
+}
+
+func fetchReports(provider string) ([]report, error) {
+	var resp struct {
+		Reports []report `json:"reports"`
+	}
+	err := utils.RunJSON(&resp, "omp", "usage", "--json", "-p", provider)
+	return resp.Reports, err
 }
 
 // FetchLimits reads the Anthropic plan windows that every Claude model shares, one set
-// per logged-in account. omp keeps each account's last report, which can be hours old;
-// a window whose reset time has passed since then has started over, so it counts as unused.
+// per logged-in account.
 func FetchLimits() ([]Limit, error) {
-	var resp struct {
-		Reports []struct {
-			Limits []struct {
-				ID     string `json:"id"`
-				Window struct {
-					ID       string `json:"id"`
-					ResetsAt int64  `json:"resetsAt"`
-				} `json:"window"`
-				Amount struct {
-					UsedFraction float64 `json:"usedFraction"`
-				} `json:"amount"`
-			} `json:"limits"`
-		} `json:"reports"`
-	}
-	if err := utils.RunJSON(&resp, "omp", "usage", "--json", "-p", "anthropic"); err != nil {
+	reports, err := fetchReports("anthropic")
+	if err != nil {
 		return nil, err
 	}
 	var limits []Limit
-	for _, r := range resp.Reports {
+	for _, r := range reports {
 		for _, l := range r.Limits {
 			if l.ID != "anthropic:"+l.Window.ID { // skip per-model windows like anthropic:7d:fable
 				continue
 			}
-			lim := Limit{Window: l.Window.ID, Used: l.Amount.UsedFraction, ResetsAt: time.UnixMilli(l.Window.ResetsAt)}
-			if !lim.ResetsAt.IsZero() && time.Now().After(lim.ResetsAt) {
-				lim.Used = 0
+			if lim, ok := l.limit(time.Now()); ok {
+				limits = append(limits, lim)
 			}
-			limits = append(limits, lim)
 		}
 	}
 	return limits, nil
+}
+
+// FetchGPT reads the ChatGPT accounts logged in to omp; none is not an error.
+func FetchGPT() ([]Account, error) {
+	reports, err := fetchReports("openai-codex")
+	return gptAccounts(reports, time.Now()), err
+}
+
+func gptAccounts(reports []report, now time.Time) []Account {
+	var out []Account
+	for _, r := range reports {
+		a := Account{Email: r.Metadata.Email, Plan: r.Metadata.PlanType}
+		if r.FetchedAt > 0 {
+			a.FetchedAt = time.UnixMilli(r.FetchedAt)
+		}
+		for _, l := range r.Limits {
+			if lim, ok := l.limit(now); ok && l.Scope.Shared {
+				a.Limits = append(a.Limits, lim)
+			}
+		}
+		out = append(out, a)
+	}
+	return out
 }
 
 type Share struct {

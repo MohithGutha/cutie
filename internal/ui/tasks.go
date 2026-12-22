@@ -107,6 +107,11 @@ func (m model) gotTasks(msg tasksMsg) model {
 		return m
 	}
 	delete(m.taskErr, msg.src)
+	if m.taskUpdated == nil {
+		m.taskUpdated = map[tracker.Source]time.Time{}
+	}
+	m.taskUpdated[msg.src] = time.Now()
+	delete(m.savedTasks, msg.src)
 	m.tasks[msg.src] = msg.tasks
 	return m
 }

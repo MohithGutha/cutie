@@ -4,6 +4,25 @@ Notable changes to cutie. The format follows [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+### Added
+
+- cutie opens at once on the PRs, issues, tasks and PR details it saved last time, then refreshes only what changed.
+- The focused PR now loads paginated reviewers, open and resolved threads with comments, individual checks and conflict state. Reviewer-response and finished-check bars use actual counts; a moving indicator identifies a review agent without estimating its completion.
+- `V` opens a confirmation to approve another author's open, non-draft PR without an agent. Cutie rechecks the PR and posts the approval for the confirmed commit; demo mode only simulates it.
+- Navigable event history, linked-PR navigation, compact details and contextual actions.
+- GPT plan limits beside Claude's in the Usage panel, from the GPT accounts logged in to omp, or from the Codex CLI when omp has none. The watcher guard still uses Claude only.
+- For a missing review repository, confirmation starts a clone agent; the reviewer starts only after the clone's identity and checkout are verified. The queue waits for confirmation instead of dropping the review.
+- A gentle highlight moves across the bold wordmark, alongside the animated flower; `CUTIE_NO_ANIMATION=1` makes both static.
+
+### Changed
+
+- The list fills the full width on top, and the selected item's detail, the agents and the usage sit side by side below it. Panel sizes you dragged before start from the new defaults.
+- Replaced the permanent Activity panel with footer notifications and an on-demand history. Details scroll, and narrow terminals can open details and usage.
+- Queued reviews can be reordered.
+- In a grouped PR list, groups with an agent starting, working or waiting for you on one of their PRs move to the top, and so do those PRs inside the group, even out of a stack. The selected row stays selected when an agent moves it.
+- A queued PR leaves the review queue as soon as an agent is seen reviewing it, so the queue does not review it again.
+- The Agents panel scrolls with the wheel and highlights the agent under the mouse; `enter` or a click jumps to it and `x` `x` closes its pane, also for agents you started yourself. The panel and the list follow each other: resting on an agent selects its PR, issue or task, and selecting a row marks its agent.
+
 ## [0.4.0] - 2026-12-17
 
 ### Added

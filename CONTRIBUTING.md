@@ -39,7 +39,7 @@ go test ./...
 3. Update the docs in the same pull request:
    - `README.md` for anything a user sees: keys, settings, statuses, files.
    - `CHANGELOG.md` under **Unreleased**, in the section that fits (Added, Changed, Fixed, Removed).
-   - `docs/demo.gif` if the UI changed visibly: install [vhs](https://github.com/charmbracelet/vhs) and herdr, then run `env -u NO_COLOR -u CI vhs docs/demo.tape` from the repo root. It records in a throwaway herdr session and removes it afterwards.
+   - `docs/demo.gif` if the UI changed visibly: install [vhs](https://github.com/charmbracelet/vhs), then run `env -u NO_COLOR -u CI vhs docs/demo.tape` from the repo root. The recording uses `CUTIE_DEMO=1`, so it does not call external services or start real agents.
 4. Fill in the pull request template. `main` is protected: merging needs a pull request with green CI and resolved conversations, and pull requests are squash-merged.
 
 ## Releases (maintainer)

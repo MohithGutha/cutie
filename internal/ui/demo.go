@@ -23,7 +23,7 @@ func demoPRs() (mine, review []github.PR) {
 		return github.PR{
 			Repo: "acme/" + repo, RepoName: repo, Number: n, Title: title, Author: author,
 			URL: "https://github.com/acme/" + repo + "/pull/" + strconv.Itoa(n), Branch: branch, Base: base,
-			HeadOID: "4f2c9a1e", Status: st, Mine: mineSide, CI: "SUCCESS",
+			HeadOID: "4f2c9a1e", Status: st, Mine: mineSide, CI: "SUCCESS", ReviewersComplete: true,
 			UpdatedAt: ago(time.Duration(n%9+1) * time.Hour), LastCommit: ago(time.Duration(n%5+1) * 7 * time.Hour),
 		}
 	}
@@ -47,6 +47,9 @@ func demoPRs() (mine, review []github.PR) {
 
 	r1 := pr("web", 240, "Feat | Settings | team roles page", "maya", "maya/240-roles", "main", github.StatusToReview, false)
 	r2 := pr("api", 409, "Perf | Search | batch index writes", "leo", "leo/409-batch-index", "main", github.StatusReRequested, false)
+	r2.Reviewers = []github.Reviewer{{Login: "maya", State: "APPROVED"}, {Login: "you", State: "REQUESTED"}}
+	r2.CI = "PENDING"
+	r2.Checks = []github.Check{{Name: "lint", State: github.CheckPass}, {Name: "unit", State: github.CheckPass}, {Name: "integration", State: github.CheckPending}}
 	r2.Threads = []github.Thread{{Author: "you", Path: "search/index.go", Line: 51, Body: "the batch size should come from config"}}
 	r3 := pr("infra", 102, "Feat | Terraform | staging Redis cluster", "sam", "sam/102-redis", "main", github.StatusReviewed, false)
 	review = []github.PR{r1, r2, r3}
@@ -60,6 +63,7 @@ func demoAgents(mine, review []github.PR, issues []github.Issue) []herdr.Agent {
 	return []herdr.Agent{
 		agent(agents.Name(mine[0]), "working", 3.12),
 		agent(agents.Name(review[1]), "blocked", 1.48),
+		agent(agents.Name(review[0]), "working", 0.29),
 		agent(agents.Name(mine[1]), "done", 6.35),
 		agent(agents.IssueName(issues[0]), "working", 0.87),
 		{Kind: "omp", Status: "idle", PaneID: "w1:p1", Title: "π main: planning the Q3 migration", Cost: 0.92},
@@ -184,6 +188,14 @@ func demoUsage() ([]omp.Limit, omp.Stats, github.RateLimit) {
 	return limits, stats, github.RateLimit{Remaining: 4870, Limit: 5000, ResetAt: now.Add(41 * time.Minute)}
 }
 
+func demoGPT() []omp.Account {
+	now := time.Now()
+	return []omp.Account{{Email: "you@example.com", Plan: "plus", FetchedAt: now, Limits: []omp.Limit{
+		{Window: "5h", Used: 0.18, ResetsAt: now.Add(3*time.Hour + 20*time.Minute)},
+		{Window: "7d", Used: 0.35, ResetsAt: now.Add(4*24*time.Hour + 2*time.Hour)},
+	}}}
+}
+
 // demoSystem is a busy 32 GB laptop.
 func demoSystem() system.Stats {
 	return system.Stats{CPU: 0.37, MemUsed: 21_900 << 20, MemTotal: 32 << 30}
@@ -192,10 +204,10 @@ func demoSystem() system.Stats {
 func demoEvents() []Event {
 	now := time.Now()
 	return []Event{
-		{now.Add(-2 * time.Minute), EventBad, "new review feedback on api #412"},
-		{now.Add(-6 * time.Minute), EventBad, "rev-api-409 is waiting for you"},
-		{now.Add(-11 * time.Minute), EventGood, "fix-api-418 finished"},
-		{now.Add(-19 * time.Minute), EventGood, "web #233 approved"},
-		{now.Add(-25 * time.Minute), EventInfo, "watchers checked 2 PR(s) · 1 woken"},
+		{At: now.Add(-2 * time.Minute), Kind: EventBad, Text: "new review feedback on api #412", Key: "acme/api#412"},
+		{At: now.Add(-6 * time.Minute), Kind: EventBad, Text: "rev-api-409 is waiting for you", Agent: "rev-api-409"},
+		{At: now.Add(-11 * time.Minute), Kind: EventGood, Text: "fix-api-418 finished", Agent: "fix-api-418"},
+		{At: now.Add(-19 * time.Minute), Kind: EventGood, Text: "web #233 approved", Key: "acme/web#233"},
+		{At: now.Add(-25 * time.Minute), Kind: EventInfo, Text: "watchers checked 2 PR(s) · 1 woken"},
 	}
 }

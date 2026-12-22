@@ -81,13 +81,12 @@ func (m Modes) Save() error { return saveState("modes.json", m) }
 
 // Sizes are the panel proportions set by dragging their borders.
 type Sizes struct {
-	List     float64 `json:"list"`     // list width, fraction of the screen
-	Detail   float64 `json:"detail"`   // detail height, fraction of the main area
-	Agents   float64 `json:"agents"`   // agents width, fraction of the right column
-	Activity int     `json:"activity"` // activity rows incl. borders; 0 = by screen height
+	List   float64 `json:"list_height"`  // list height, fraction of the main area
+	Detail float64 `json:"detail_width"` // detail width, fraction of the screen
+	Agents float64 `json:"agents_width"` // agents width, fraction of what is right of the detail
 }
 
-func DefaultSizes() Sizes { return Sizes{List: 0.56, Detail: 0.55, Agents: 0.5} }
+func DefaultSizes() Sizes { return Sizes{List: 0.6, Detail: 0.5, Agents: 0.5} }
 
 func LoadSizes() (Sizes, error) {
 	s := DefaultSizes()

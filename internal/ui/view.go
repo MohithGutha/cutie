@@ -188,147 +188,29 @@ func panel(title string, body []string, w, h int, focused bool) string {
 	return strings.Join(lines, "\n")
 }
 
-// ---- layout ----
-
-const (
-	headerH = 2
-	footerH = 2
-)
-
-func (m model) activityH() int {
-	h := 4
-	if m.height >= 34 {
-		h = 6
-	}
-	if m.sizes.Activity > 0 {
-		h = m.sizes.Activity
-	}
-	return utils.Clamp(h, 3, m.height-headerH-footerH-8)
-}
-
-func (m model) mainH() int { return max(m.height-headerH-footerH-m.activityH(), 6) }
-
-func (m model) wide() bool { return m.width >= 110 }
-
-func (m model) leftW() int {
-	if !m.wide() {
-		return m.width
-	}
-	return utils.Clamp(int(float64(m.width)*m.sizes.List), 40, m.width-40)
-}
-
-func (m model) rightW() int { return m.width - m.leftW() }
-
-// detailH is the height of the detail panel; the agents and Claude panels get the rest.
-func (m model) detailH() int {
-	return utils.Clamp(int(float64(m.mainH())*m.sizes.Detail), 4, m.mainH()-4)
-}
-
-// agentsW is the width of the agents panel; the Claude panel gets the rest.
-func (m model) agentsW() int {
-	return utils.Clamp(int(float64(m.rightW())*m.sizes.Agents), 14, m.rightW()-14)
-}
-
-// border is a draggable edge between panels.
-type border int
-
-const (
-	borderNone     border = iota
-	borderList            // list | right column
-	borderDetail          // detail / agents+Claude
-	borderAgents          // agents | Claude
-	borderActivity        // everything above / activity
-)
-
-// borderAt reports which panel edge (either of its two border cells) is at x, y.
-func (m model) borderAt(x, y int) border {
-	near := func(v, edge int) bool { return v == edge-1 || v == edge }
-	mainTop, mainEnd := headerH, headerH+m.mainH()
-	switch {
-	case near(y, mainEnd):
-		return borderActivity
-	case !m.wide() || y < mainTop || y >= mainEnd:
-		return borderNone
-	case near(x, m.leftW()):
-		return borderList
-	case x > m.leftW() && near(y, mainTop+m.detailH()):
-		return borderDetail
-	case y >= mainTop+m.detailH() && near(x, m.leftW()+m.agentsW()):
-		return borderAgents
-	}
-	return borderNone
-}
-
-// dragTo moves the dragged border to x, y.
-func (m *model) dragTo(x, y int) {
-	frac := func(v, total int) float64 { return float64(v) / float64(max(total, 1)) }
-	switch m.drag {
-	case borderList:
-		m.sizes.List = frac(x, m.width)
-	case borderDetail:
-		m.sizes.Detail = frac(y-headerH, m.mainH())
-	case borderAgents:
-		m.sizes.Agents = frac(x-m.leftW(), m.rightW())
-	case borderActivity:
-		m.sizes.Activity = utils.Clamp(m.height-footerH-y, 3, m.height-headerH-footerH-8)
-	}
-}
-
-// listHeight is the number of item rows the list panel shows (borders and tab bar excluded).
-func (m model) listHeight() int { return max(m.mainH()-3, 1) }
-
-// scroll returns the first visible item, keeping the cursor on screen and showing the
-// group header above the first row of a group.
-func (m model) scroll() int {
-	h := m.listHeight()
-	n := len(m.items())
-	off := m.offset
-	cur := m.cursor
-	if cur <= off {
-		off = cur
-		if its := m.items(); cur > 0 && cur < len(its) && !its[cur].header && its[cur-1].header {
-			off = cur - 1
-		}
-	}
-	if cur >= off+h {
-		off = cur - h + 1
-	}
-	return max(min(off, n-h), 0)
-}
-
-func (m model) itemAt(x, y int) (int, bool) {
-	top := headerH + 2 // panel border + tab bar
-	if x >= m.leftW()-1 || y < top || y >= top+m.listHeight() {
-		return 0, false
-	}
-	i := y - top + m.offset
-	if i >= len(m.items()) {
-		return 0, false
-	}
-	return i, true
-}
-
 // ---- view ----
 
 func (m model) View() string {
 	if m.width == 0 {
 		return ""
 	}
-	mainH := m.mainH()
-	left := panel(m.listTitle(), m.listBody(m.leftW()-2), m.leftW(), mainH, m.drag == borderList || m.drag == borderNone)
-	body := left
-	if m.wide() {
-		rw, aw, detailH := m.rightW(), m.agentsW(), m.detailH()
-		bottomH := mainH - detailH
-		bottom := lipgloss.JoinHorizontal(lipgloss.Top,
-			panel(m.agentsTitle(), m.agentsBody(aw-2), aw, bottomH, m.drag == borderAgents),
-			panel("Claude · 24h", m.tokensBody(rw-aw-2), rw-aw, bottomH, m.drag == borderAgents))
-		detailTitle, detail := m.detail(rw - 2)
-		right := lipgloss.JoinVertical(lipgloss.Left, panel(detailTitle, detail, rw, detailH, m.drag == borderList || m.drag == borderDetail), bottom)
-		body = lipgloss.JoinHorizontal(lipgloss.Top, left, right)
+	p := m.panels()
+	body := panel(m.listTitle(), m.listBody(p.list.w-2), p.list.w, p.list.h, m.drag == borderList || m.drag == borderNone && m.agentSel == "")
+	if m.wide() || m.covered() {
+		title, lines := m.panelDetail(p.detail.w - 2)
+		if len(lines) > p.detail.h-2 {
+			title += " · [ ] scroll"
+		}
+		detail := panel(title, m.scrolledDetail(lines, p.detail.h-2), p.detail.w, p.detail.h, m.covered() || m.drag == borderList || m.drag == borderDetail)
+		if m.covered() {
+			body = detail
+		} else {
+			body = lipgloss.JoinVertical(lipgloss.Left, body, lipgloss.JoinHorizontal(lipgloss.Top, detail,
+				panel(m.agentsTitle(), m.agentsBody(p.agents.w - 2)[m.agentsScroll():], p.agents.w, p.agents.h, m.drag != borderNone || m.agentSel != ""),
+				panel("Usage", m.tokensBody(p.usage.w-2), p.usage.w, p.usage.h, m.drag == borderList || m.drag == borderAgents)))
+		}
 	}
-	activity := panel("Activity", m.activityBody(m.width-2), m.width, m.activityH(), m.drag == borderActivity)
-	return lipgloss.JoinVertical(lipgloss.Left, m.headerBar(), body, activity, m.footer())
+	return lipgloss.JoinVertical(lipgloss.Left, m.headerBar(), body, m.footer())
 }
 
 // logo is "cutie" in a two-row block font, so the name stands taller than the text around
@@ -338,9 +220,34 @@ var logo = [headerH]string{
 	"▀▄▄ ▀▄█  █  █ █▄▄  ",
 }
 
+// logoLine moves a pale highlight across whole letters without shifting the wordmark.
+func (m model) logoLine(row string) string {
+	if m.cfg.NoAnimation {
+		return accent.Render(row)
+	}
+	spans := [...]struct{ start, end int }{{0, 3}, {4, 7}, {8, 11}, {12, 13}, {14, 17}}
+	span := spans[m.logoFrame%len(spans)]
+	runes := []rune(row)
+	highlight := lipgloss.NewStyle().Foreground(cText).Bold(true)
+	return accent.Render(string(runes[:span.start])) +
+		highlight.Render(string(runes[span.start:span.end])) +
+		accent.Render(string(runes[span.end:]))
+}
+
 // headerBar is two rows beside the logo: you and your budgets on the first, what needs
 // attention and the machine's load on the second.
 func (m model) headerBar() string {
+	logoRows := logo
+	if !m.cfg.NoAnimation {
+		flower := "✿"
+		switch {
+		case m.loading || time.Now().Before(m.flowerPulseUntil):
+			flower = "✽"
+		case m.flowerFrame:
+			flower = "❀"
+		}
+		logoRows[0] = strings.Replace(logoRows[0], "✿", flower, 1)
+	}
 	var budgets []string
 	if m.login != "" {
 		budgets = append(budgets, dim.Render("@"+m.login))
@@ -356,7 +263,12 @@ func (m model) headerBar() string {
 		budgets = append(budgets, bold.Render(utils.Money(m.stats.Cost))+dim.Render(" 24h"))
 	}
 	refreshed := "⟳ refreshing"
-	if !m.loading && !m.refreshed.IsZero() {
+	switch {
+	case m.onlySavedPRs() && m.loading:
+		refreshed = "saved " + utils.Ago(m.savedAt) + " ago · ⟳ refreshing"
+	case m.onlySavedPRs():
+		refreshed = "saved " + utils.Ago(m.savedAt) + " ago"
+	case !m.loading && !m.refreshed.IsZero():
 		refreshed = "⟳ " + utils.Ago(m.refreshed)
 	}
 
@@ -397,7 +309,7 @@ func (m model) headerBar() string {
 
 	w := m.width - ansi.StringWidth(logo[0]) - 3 // " " before the logo, "  " after it
 	row := func(i int, left []string, right string) string {
-		return " " + accent.Render(logo[i]) + "  " + utils.Spread(strings.Join(left, "   "), right+" ", w)
+		return " " + m.logoLine(logoRows[i]) + "  " + utils.Spread(strings.Join(left, "   "), right+" ", w)
 	}
 	return row(0, budgets, dim.Render(refreshed)) + "\n" + row(1, alerts, load)
 }
@@ -418,10 +330,31 @@ func (m model) footer() string {
 	case inputRepo:
 		line1, keys = m.pickerFooter()
 	default:
-		if m.statusErr {
+		switch {
+		case m.approvePrompt != nil:
+			if m.cfg.Demo {
+				line1 = warn.Render(" Demo: V simulates approval · esc cancels")
+			} else {
+				line1 = warn.Render(" Confirm approval for " + m.approvePrompt.key + " · V posts to GitHub · esc cancels")
+			}
+		case m.confirmClone != "":
+			line1 = warn.Render(" No clone for " + m.confirmClone + ". Press enter again to start a clone agent; any other key cancels.")
+		case m.pendingURL != "":
+			line1 = warn.Render(" Linked pull request is not in your lists. Press o to open it on GitHub.")
+		case m.connectionWarning() != "":
+			line1 = bad.Render(" " + m.connectionWarning())
+		case len(m.queue) > 0 && m.queueMissing == m.queue[0]:
+			line1 = warn.Render(" Review queue paused: click to open the review and confirm cloning")
+		case m.statusErr:
 			line1 = bad.Render(" " + m.status)
-		} else {
-			line1 = dim.Render(" " + m.status)
+		case time.Now().Before(m.approvalNoticeUntil):
+			line1 = good.Render(" " + m.approvalNotice + " · click to open")
+		case time.Since(m.statusAt) < 6*time.Second:
+			if len(m.events) > 0 && m.status == m.events[0].Text && (m.events[0].Key != "" || m.events[0].Agent != "") {
+				line1 = dim.Render(" " + m.status + " · click to open")
+			} else {
+				line1 = dim.Render(" " + m.status)
+			}
 		}
 		keys = m.keyHints()
 	}
@@ -433,7 +366,31 @@ func (m model) footer() string {
 func (m model) keyHints() string {
 	var ks []string
 	add := func(k, what string) { ks = append(ks, key(k, what)) }
+	if m.approvePrompt != nil {
+		return strings.Join([]string{key("V", "confirm approval"), key("esc", "cancel")}, "   ")
+	}
+	if m.history {
+		return strings.Join([]string{key("enter", "open event"), key("H", "close history"), key("q", "quit")}, "   ")
+	}
+	if m.linkMode {
+		return strings.Join([]string{key("enter", "open linked PR"), key("o", "open offered link"), key("esc", "close"), key("q", "quit")}, "   ")
+	}
+	if m.usageView {
+		return strings.Join([]string{key("U", "close usage"), key("[", "scroll up"), key("]", "scroll down"), key("q", "quit")}, "   ")
+	}
+	if _, _, ok := m.selectedAgent(); ok {
+		return strings.Join([]string{key("enter", "jump to agent"), key("x", "close agent"), key("esc", "back to the list"), key("?", "all keys"), key("q", "quit")}, "   ")
+	}
+	if !m.wide() {
+		add("D", "details")
+	}
+	add("A", "actions")
+	add("H", "history")
+	add("U", "usage")
 	it := m.selectedItem()
+	if it != nil && it.pr != nil && !it.pr.Mine && !it.pr.IsDraft {
+		add("V", "approve PR")
+	}
 	switch {
 	case m.help:
 		add("?", "close help")
@@ -480,6 +437,9 @@ func (m model) keyHints() string {
 			}
 		}
 		add("o", "open")
+	}
+	if it != nil && it.issue != nil && len(it.issue.Linked) > 0 {
+		add("L", "linked PRs")
 	}
 	add("/", "filter")
 	if !m.help {
@@ -557,7 +517,7 @@ func (m model) listBody(w int) []string {
 			return append(lines, m.tasksEmpty(src))
 		}
 		msg := "nothing here"
-		if m.refreshed.IsZero() {
+		if m.refreshed.IsZero() && m.savedAt.IsZero() {
 			msg = "loading from GitHub…"
 		}
 		return append(lines, dim.Render("  "+msg))
@@ -586,7 +546,11 @@ func (m model) renderItem(it item, selected bool, w int) string {
 	if !selected {
 		return " " + line
 	}
-	return selectRow(fg(cAccent, "▌") + line)
+	bar := fg(cAccent, "▌")
+	if m.agentSel != "" { // the keys act on the Agents panel
+		bar = dim.Render("▌")
+	}
+	return selectRow(bar + line)
 }
 
 // renderHeader is a group row: the repo (or @author), its count, then a faint rule.
@@ -619,6 +583,24 @@ func (m model) renderPR(p github.PR, depth, w int) string {
 
 	right := m.agentCell(prWork(p))
 	if !p.Mine {
+		if a, ok := m.byName[prWork(p).agent]; ok && a.Status == "working" {
+			right = []string{accent.Render(m.reviewActivity())}
+		}
+	}
+	responded, total := 0, 0
+	complete := p.ReviewersComplete
+	if r := m.readiness; r != nil && r.Repo == p.Repo && r.Number == p.Number && r.HeadOID == p.HeadOID {
+		complete = r.ReviewersAvail.Complete
+		if complete {
+			responded, total = reviewProgress(*r)
+		}
+	} else if complete {
+		responded, total = listReviewProgress(p)
+	}
+	if complete && total > 0 {
+		right = append(right, fmt.Sprintf("resp %s %d/%d", countBar(responded, total, 4), responded, total))
+	}
+	if !p.Mine {
 		right = append(right, m.modeMark(p))
 	}
 	if pos := m.queuePos(p.Key()); pos > 0 {
@@ -630,7 +612,7 @@ func (m model) renderPR(p github.PR, depth, w int) string {
 	if n := p.Unresolved() - p.Open(); n > 0 {
 		right = append(right, dim.Render(fmt.Sprintf("%d on reviewer", n)))
 	}
-	if !p.Mine {
+	if !p.Mine && !m.groupByUser() { // the group header already names the author
 		right = append(right, dim.Render("@"+p.Author))
 	}
 	if wait := utils.Ago(p.LastCommit); wait != "" {
@@ -640,11 +622,25 @@ func (m model) renderPR(p github.PR, depth, w int) string {
 	left := fmt.Sprintf("%s %s %s %s%s %s", watch, utils.Fit(statusPill(p.Status), pillW), ci, indent, bold.Render(ref), prettyTitle(p.Title, plain))
 	return utils.Spread(left, strings.Join(right, "  "), w)
 }
+func agentState(status string) string {
+	switch status {
+	case "blocked":
+		return "waiting for you"
+	case "working":
+		return "working"
+	case "done":
+		return "finished"
+	case "idle":
+		return "idle"
+	default:
+		return "status unavailable"
+	}
+}
 
 // agentCell is a row's agent status (with cost) or "starting", if any.
 func (m model) agentCell(wk work) []string {
 	if a, ok := m.byName[wk.agent]; ok {
-		cell := "● " + a.Status
+		cell := "● " + agentState(a.Status)
 		if c := utils.Money(a.Cost); c != "" {
 			cell += " " + c
 		}
@@ -658,7 +654,7 @@ func (m model) agentCell(wk work) []string {
 
 func (m model) renderIssue(i github.Issue, w int) string {
 	ref := fmt.Sprintf("#%d", i.Number)
-	if !m.grouped {
+	if !m.grouped || m.groupByUser() {
 		ref = i.RepoName + " " + ref
 	}
 	right := m.agentCell(issueWork(i))
@@ -769,114 +765,14 @@ func (m model) detail(w int) (string, []string) {
 	if it.task != nil {
 		return m.taskDetail(*it.task, w)
 	}
-	p := *it.pr
-	var l []string
-	add := func(s ...string) { l = append(l, s...) }
-
-	add(prettyTitle(p.Title, bold))
-	add(dim.Render(fmt.Sprintf("%s → %s · @%s · updated %s ago", p.Branch, p.Base, p.Author, utils.Ago(p.UpdatedAt))))
-	add(rule(w))
-	state := statusPill(p.Status)
-	if p.Decision != "" {
-		state += dim.Render(" " + strings.ToLower(strings.ReplaceAll(p.Decision, "_", " ")))
-	}
-	add(kv("status", state))
-	if !p.LastCommit.IsZero() {
-		add(kv("pushed", waitStyle(time.Since(p.LastCommit)).Render(utils.Ago(p.LastCommit)+" ago")))
-	}
-
-	var pass, fail, pend int
-	var failed []string
-	for _, c := range p.Checks {
-		switch c.State {
-		case github.CheckPass:
-			pass++
-		case github.CheckFail:
-			fail++
-			failed = append(failed, c.Name)
-		case github.CheckPending:
-			pend++
-		}
-	}
-	if len(p.Checks) > 0 {
-		cl := good.Render(fmt.Sprintf("✓ %d", pass))
-		if fail > 0 {
-			cl += "  " + bad.Render(fmt.Sprintf("✗ %d", fail))
-		}
-		if pend > 0 {
-			cl += "  " + warn.Render(fmt.Sprintf("• %d", pend))
-		}
-		if len(failed) > 0 {
-			cl += dim.Render("  " + strings.Join(failed, ", "))
-		}
-		add(kv("checks", cl))
-	}
-
-	if len(p.Reviewers) > 0 {
-		var rs []string
-		for _, r := range p.Reviewers {
-			mark := map[string]string{"APPROVED": good.Render("✓"), "CHANGES_REQUESTED": bad.Render("✗"), "COMMENTED": dim.Render("💬"), "REQUESTED": warn.Render("⏳"), "DISMISSED": dim.Render("–")}[r.State]
-			rs = append(rs, r.Login+" "+mark)
-		}
-		add(kv("reviewers", strings.Join(rs, dim.Render(" · "))))
-	}
-
-	what := ""
-	if p.Status.Actionable() {
-		what = "a reviewer"
-		if p.Mine {
-			what = "an orchestrator"
-		}
-	}
-	if !p.Mine {
-		add(kv("mode", m.modeMark(p)+dim.Render(" · m switches, also mid-review")))
-		if m.modeFor(p) == agents.Autopilot {
-			add(kv("", dim.Render("posts the review with a verdict and opens follow-up issues by itself")))
-		} else {
-			add(kv("", dim.Render("drafts the review, verdict and follow-up issues, then waits for your OK")))
-		}
-	}
-	if _, ok := m.watches[p.Key()]; ok {
-		trigger := "new review feedback"
-		if !p.Mine {
-			trigger = "a re-request"
-		}
-		add(kv("watching", fg(cSky, "◉ for "+trigger)))
-	}
-	if pos := m.queuePos(p.Key()); pos > 0 {
-		add(kv("queue", warn.Render(fmt.Sprintf("⧗ %d of %d", pos, len(m.queue)))))
-	}
-	add(m.agentLines(prWork(p), what)...)
-
-	// Threads go last: they can be long, and the panel cuts what does not fit.
-	if n := p.Unresolved(); n > 0 {
-		head := fmt.Sprintf("Unresolved threads (%d)", n)
-		if r := n - p.Open(); r > 0 {
-			head += fmt.Sprintf(" · %d waiting on the reviewer (replied or re-requested)", r)
-		}
-		add("", rule(w), bold.Render(head))
-		for _, t := range p.Threads {
-			loc := t.Path
-			if t.Line > 0 {
-				loc = fmt.Sprintf("%s:%d", t.Path, t.Line)
-			}
-			mark := bad.Render("● ")
-			if t.OnReviewer {
-				mark = dim.Render("↩ ")
-			}
-			add(mark + warn.Render(t.Author) + dim.Render(" · ") + loc)
-			body := strings.Join(strings.Fields(t.Body), " ")
-			add(dim.Render("  “" + ansi.Truncate(body, max(w-6, 10), "…") + "”"))
-		}
-	}
-	return fmt.Sprintf("%s #%d", p.RepoName, p.Number), l
+	return m.readinessDetail(*it.pr, w)
 }
 
 // agentLines is the detail pane's agent row: the live agent with its latest output,
 // "starting", or how to start one (as `what`, empty when there is nothing to do).
 func (m model) agentLines(wk work, what string) []string {
 	if a, ok := m.byName[wk.agent]; ok {
-		head := wk.agent + " " + fg(agentColor[a.Status], "● "+a.Status)
+		head := fg(agentColor[a.Status], "● "+agentState(a.Status)) + " · " + wk.agent
 		if c := utils.Money(a.Cost); c != "" {
 			head += dim.Render(" · ") + c
 		}
@@ -948,12 +844,13 @@ func helpLines() []string {
 	rows := [][2]string{
 		{"↑↓ j k, wheel", "move"},
 		{"click", "select; click again = enter"},
-		{"click an agent", "in the Agents panel: jump to its pane"},
+		{"agents", "point at one in the Agents panel: click or enter jumps, ↑↓ moves, x x closes, wheel scrolls"},
 		{"enter", "jump to the row's agent, or start one (a task asks which repo unless CUTIE_REPO_MAP has it)"},
 		{"p", "send a prompt to the row's agent"},
 		{"x x", "close the row's agent pane (asks first)"},
 		{"w", "watch a PR: wake the agent on new feedback / a re-request"},
 		{"a", "queue a review: agents review one PR at a time (again to unqueue)"},
+		{"V V", "approve someone else's open non-draft PR after confirming its commit; esc cancels"},
 		{"m", "review mode of the PR: copilot waits for your OK, autopilot posts, approves / requests changes and opens follow-up issues (works mid-review)"},
 		{"o", "open the PR, issue or task in the browser"},
 		{"tab, 1–5", "Mine / Review, then Issues / ClickUp / Linear as CUTIE_TRACKERS turns them on"},
@@ -961,12 +858,16 @@ func helpLines() []string {
 		{"s", "sort: urgent → updated → waiting"},
 		{"g", "group on/off"},
 		{"u", "review tab: group by author / by repo"},
-		{"space", "fold or unfold a repo"},
+		{"space", "fold or unfold a group"},
 		{"b / d", "hide or show bots / drafts"},
 		{"r", "refresh now"},
 		{"R", "force: refresh and run watchers now"},
 		{"drag a border", "resize panels (saved)"},
 		{"=", "reset panel sizes"},
+		{"D / [ / ]", "details on narrow terminals / scroll details"},
+		{"H / A", "history / actions"},
+		{"< / >", "move a queued review earlier or later"},
+		{"L", "choose a linked pull request on the selected issue"},
 		{"? / esc", "close help"},
 	}
 	var l []string
@@ -992,6 +893,9 @@ func (m model) agentsTitle() string {
 	if n := len(m.queue); n > 0 {
 		t += fmt.Sprintf(" · ⧗ %d queued", n)
 	}
+	if n := m.agentsBelow(); n > 0 {
+		t += fmt.Sprintf(" · ↓ %d more", n)
+	}
 	return t
 }
 
@@ -1004,6 +908,9 @@ func (m model) queueLines(w int) []string {
 		return nil
 	}
 	hold := m.queueHold()
+	if m.queueMissing == m.queue[0] && hold == "" {
+		hold = "waiting for clone approval"
+	}
 	if hold == "" {
 		hold = "starting the next one"
 	}
@@ -1030,9 +937,9 @@ func (m model) queueLines(w int) []string {
 // modeMark is a review PR's mode as a short coloured tag.
 func (m model) modeMark(p github.PR) string {
 	if m.modeFor(p) == agents.Autopilot {
-		return fg(cLavender, "✈ auto")
+		return fg(cLavender, "✈ autopilot")
 	}
-	return dim.Render("✋ co")
+	return dim.Render("✋ copilot")
 }
 
 // sortedAgents lists the agents as the Agents panel shows them: blocked first, then
@@ -1054,50 +961,13 @@ func (m model) sortedAgents() []herdr.Agent {
 	return as
 }
 
-func (m model) agentsBody(w int) []string {
-	as := m.sortedAgents()
-	l := m.queueLines(w)
-	if len(as) == 0 {
-		return append(l, dim.Render("no agents running"))
-	}
-	var rows []string
-	for _, a := range as {
-		label := a.Label()
-		if a.Name == "" {
-			label = dim.Render(label)
-		}
-		rows = append(rows, utils.Spread(fg(agentColor[a.Status], "●")+" "+label, dim.Render(utils.Money(a.Cost)), w))
-	}
-	// agentAt counts on this one line between the queue and the agent rows.
-	l = append(l, dim.Render("click a row to jump"))
-	return append(l, rows...)
-}
-
-// agentAt is the agent whose row in the Agents panel is at x, y.
-func (m model) agentAt(x, y int) (herdr.Agent, bool) {
-	if !m.wide() {
-		return herdr.Agent{}, false
-	}
-	left, top, bottom := m.leftW(), headerH+m.detailH(), headerH+m.mainH()-1 // panel border rows
-	if x <= left || x >= left+m.agentsW()-1 || y <= top || y >= bottom {
-		return herdr.Agent{}, false
-	}
-	i := y - top - 1 - len(m.queueLines(0)) - 1 // queue lines, then the "click a row" line
-	as := m.sortedAgents()
-	if i < 0 || i >= len(as) {
-		return herdr.Agent{}, false
-	}
-	return as[i], true
-}
-
 func (m model) tokensBody(w int) []string {
+	l := append(m.gptLines(w), "", bold.Render("Claude"))
 	if !m.cfg.HasOmp {
-		return []string{dim.Render("Claude usage and agent costs come from omp,"), dim.Render("which is not installed.")}
+		return append(l, dim.Render("Claude usage requires omp"))
 	}
-	var l []string
-	bw := max(w-20, 6)
 	for _, lim := range m.limits {
-		l = append(l, fmt.Sprintf("%-3s%s %s %s", lim.Window, bar(lim.Used, bw), fg(usageColor(lim.Used), fmt.Sprintf("%3.0f%%", lim.Used*100)), dim.Render("↺"+utils.Until(lim.ResetsAt))))
+		l = append(l, limitRow(lim, w))
 	}
 	if len(m.limits) == 0 {
 		l = append(l, dim.Render("plan limits loading…"))
@@ -1132,26 +1002,6 @@ func (m model) tokensBody(w int) []string {
 			break
 		}
 		l = append(l, utils.Spread(dim.Render(f.Name), utils.Money(f.Cost), w))
-	}
-	return l
-}
-
-// ---- activity ----
-
-func (m model) activityBody(w int) []string {
-	if len(m.events) == 0 {
-		return []string{dim.Render("quiet so far: new feedback, CI changes, pushes and agent finishes show up here")}
-	}
-	var l []string
-	for _, e := range m.events {
-		c := cDim
-		switch e.Kind {
-		case EventGood:
-			c = cGood
-		case EventBad:
-			c = cBad
-		}
-		l = append(l, dim.Render(utils.Fit(utils.Ago(e.At), 4))+fg(c, e.Text))
 	}
 	return l
 }

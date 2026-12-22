@@ -5,7 +5,9 @@ package github
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/rohansharmasitoula/cutie/internal/state"
 	"github.com/rohansharmasitoula/cutie/internal/utils"
+	"sort"
 	"strings"
 	"time"
 )
@@ -89,6 +91,7 @@ type Check struct {
 type Reviewer struct {
 	Login string
 	State string // APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED, REQUESTED
+	Kind  string // user or team; review requests may also name bots
 }
 
 type Thread struct {
@@ -102,22 +105,23 @@ type Thread struct {
 }
 
 type PR struct {
-	Repo      string // owner/name
-	RepoName  string // name
-	Number    int
-	Title     string
-	URL       string
-	Author    string
-	Branch    string
-	Base      string
-	HeadOID   string
-	IsDraft   bool
-	Decision  string // APPROVED, CHANGES_REQUESTED, REVIEW_REQUIRED or ""
-	CI        string // rollup: SUCCESS, FAILURE, PENDING, ERROR, EXPECTED or ""
-	Checks    []Check
-	Reviewers []Reviewer
-	Threads   []Thread // unresolved only
-	UpdatedAt time.Time
+	Repo              string // owner/name
+	RepoName          string // name
+	Number            int
+	Title             string
+	URL               string
+	Author            string
+	Branch            string
+	Base              string
+	HeadOID           string
+	IsDraft           bool
+	Decision          string // APPROVED, CHANGES_REQUESTED, REVIEW_REQUIRED or ""
+	CI                string // rollup: SUCCESS, FAILURE, PENDING, ERROR, EXPECTED or ""
+	Checks            []Check
+	Reviewers         []Reviewer
+	ReviewersComplete bool     // false if the inexpensive list query omitted any reviewers
+	Threads           []Thread // unresolved only
+	UpdatedAt         time.Time
 	// LastCommit is when the head commit was made: how long the PR has waited since the last push.
 	LastCommit time.Time
 	// LastFeedback is the newest review or comment by a human other than the author.
@@ -150,8 +154,8 @@ fragment F on PullRequest {
   id number title url isDraft updatedAt headRefName baseRefName headRefOid reviewDecision
   repository { nameWithOwner name }
   author { login __typename }
-  reviewRequests(first: 10) { nodes { requestedReviewer { __typename ... on User { login } ... on Team { name } } } }
-  latestReviews(first: 20) { nodes { state author { login } } }
+  reviewRequests(first: 10) { pageInfo { hasNextPage } nodes { requestedReviewer { __typename ... on User { login } ... on Bot { login } ... on Mannequin { login } ... on Team { name } ... on EnterpriseTeam { name } } } }
+  latestReviews(first: 20) { pageInfo { hasNextPage } nodes { state author { login } } }
   reviewThreads(first: 60) { nodes { isResolved path line
     comments(first: 1) { nodes { author { login } body } }
     last: comments(last: 1) { nodes { author { login } } } } }
@@ -211,14 +215,21 @@ type rawPR struct {
 	} `json:"repository"`
 	Author         *actor `json:"author"`
 	ReviewRequests struct {
+		PageInfo *struct {
+			HasNextPage bool `json:"hasNextPage"`
+		} `json:"pageInfo"`
 		Nodes []struct {
 			RequestedReviewer *struct {
-				Login string `json:"login"`
-				Name  string `json:"name"`
+				Typename string `json:"__typename"`
+				Login    string `json:"login"`
+				Name     string `json:"name"`
 			} `json:"requestedReviewer"`
 		} `json:"nodes"`
 	} `json:"reviewRequests"`
 	LatestReviews struct {
+		PageInfo *struct {
+			HasNextPage bool `json:"hasNextPage"`
+		} `json:"pageInfo"`
 		Nodes []struct {
 			State  string `json:"state"`
 			Author *actor `json:"author"`
@@ -330,13 +341,53 @@ func FetchRateLimit() (RateLimit, error) {
 	return RateLimit{Remaining: g.Remaining, Limit: g.Limit, ResetAt: time.Unix(g.Reset, 0)}, nil
 }
 
-// Fetcher keeps full PR data between polls and re-fetches only PRs that changed.
-// It is used by one poll at a time.
+// maxAge is how old a PR's data may get before it is fetched again although its updatedAt
+// has not moved: a re-run check, for one, does not move it.
+const maxAge = time.Hour
+
+// Fetcher keeps full PR data between polls, and between runs in a cache file, and
+// re-fetches only PRs that changed. It is used by one poll at a time.
 type Fetcher struct {
-	cache map[string]rawPR // node ID → last full data
+	cache map[string]cachedPR // node ID → last full data
+	file  string              // "" keeps the data in memory only
+	query func(out any, query string, args ...string) error
+	saved Snapshot // the last snapshot of the previous run
+	at    time.Time
 }
 
-func NewFetcher() *Fetcher { return &Fetcher{cache: map[string]rawPR{}} }
+type cachedPR struct {
+	At time.Time
+	PR rawPR
+}
+
+// cacheFile is what the cache file holds. Queries ties it to the fields asked for: a cutie
+// that asks for others must not read PRs without them.
+type cacheFile struct {
+	Queries  string
+	At       time.Time // when Snapshot was fetched
+	Snapshot Snapshot
+	PRs      map[string]cachedPR
+}
+
+// NewFetcher returns a fetcher that starts from the data in file, if there is any.
+func NewFetcher(file string) *Fetcher {
+	f := &Fetcher{cache: map[string]cachedPR{}, file: file, query: graphql}
+	var c cacheFile
+	if file != "" && state.LoadCache(file, &c) && c.Queries == listQuery+detailQuery && c.PRs != nil {
+		f.cache, f.saved, f.at = c.PRs, c.Snapshot, c.At
+	}
+	return f
+}
+
+// Saved is the previous run's last snapshot and when it was fetched, zero without one.
+func (f *Fetcher) Saved() (Snapshot, time.Time) { return f.saved, f.at }
+
+// save writes the cache file. Failing only costs the next start its head start.
+func (f *Fetcher) save() {
+	if f.file != "" {
+		_ = state.SaveCache(f.file, cacheFile{listQuery + detailQuery, f.at, f.saved, f.cache})
+	}
+}
 
 type listNode struct {
 	ID        string    `json:"id"`
@@ -354,7 +405,8 @@ type Snapshot struct {
 
 // Fetch returns your login, your open PRs, the open PRs you review, your assigned
 // issues and the rate limit. A PR is re-fetched when it is new, its updatedAt moved,
-// or its CI was still running (check results do not move updatedAt).
+// or its CI was still running (check results do not move updatedAt). PRs past maxAge fill
+// up the last batch, so a morning's first poll is not slowed by a night of them.
 func (f *Fetcher) Fetch() (Snapshot, error) {
 	var list struct {
 		Viewer struct {
@@ -366,7 +418,7 @@ func (f *Fetcher) Fetch() (Snapshot, error) {
 		Reviewed  struct{ Nodes []listNode } `json:"reviewed"`
 		Issues    struct{ Nodes []rawIssue } `json:"issues"`
 	}
-	if err := graphql(&list, listQuery); err != nil {
+	if err := f.query(&list, listQuery); err != nil {
 		return Snapshot{}, err
 	}
 	s := Snapshot{Login: list.Viewer.Login, Rate: list.RateLimit}
@@ -376,7 +428,7 @@ func (f *Fetcher) Fetch() (Snapshot, error) {
 		}
 	}
 
-	var stale []string
+	var stale, aged []string
 	open := map[string]bool{}
 	for _, nodes := range [][]listNode{list.Mine.Nodes, list.Requested.Nodes, list.Reviewed.Nodes} {
 		for _, n := range nodes {
@@ -385,11 +437,16 @@ func (f *Fetcher) Fetch() (Snapshot, error) {
 			}
 			open[n.ID] = true
 			c, ok := f.cache[n.ID]
-			if !ok || !c.UpdatedAt.Equal(n.UpdatedAt) || ciRunning(c) {
+			switch {
+			case !ok || !c.PR.UpdatedAt.Equal(n.UpdatedAt) || ciRunning(c.PR):
 				stale = append(stale, n.ID)
+			case time.Since(c.At) > maxAge:
+				aged = append(aged, n.ID)
 			}
 		}
 	}
+	sort.Slice(aged, func(i, j int) bool { return f.cache[aged[i]].At.Before(f.cache[aged[j]].At) })
+	stale = append(stale, aged[:min(len(aged), detailBatch-len(stale)%detailBatch)]...)
 	for start := 0; start < len(stale); start += detailBatch {
 		args := []string{}
 		for _, id := range stale[start:min(start+detailBatch, len(stale))] {
@@ -399,13 +456,14 @@ func (f *Fetcher) Fetch() (Snapshot, error) {
 			RateLimit RateLimit `json:"rateLimit"`
 			Nodes     []rawPR   `json:"nodes"`
 		}
-		if err := graphql(&detail, detailQuery, args...); err != nil {
+		if err := f.query(&detail, detailQuery, args...); err != nil {
+			f.save() // keep the batches that did arrive
 			return Snapshot{Rate: s.Rate}, err
 		}
 		s.Rate = detail.RateLimit
 		for _, r := range detail.Nodes {
 			if r.ID != "" {
-				f.cache[r.ID] = r
+				f.cache[r.ID] = cachedPR{time.Now(), r}
 			}
 		}
 	}
@@ -416,8 +474,8 @@ func (f *Fetcher) Fetch() (Snapshot, error) {
 	}
 
 	for _, n := range list.Mine.Nodes {
-		if r, ok := f.cache[n.ID]; ok {
-			s.Mine = append(s.Mine, convert(r, s.Login, true, false))
+		if c, ok := f.cache[n.ID]; ok {
+			s.Mine = append(s.Mine, convert(c.PR, s.Login, true, false))
 		}
 	}
 	// The requested search also finds requests to your teams, which the PR's own
@@ -425,14 +483,16 @@ func (f *Fetcher) Fetch() (Snapshot, error) {
 	seen := map[string]bool{}
 	for i, nodes := range [][]listNode{list.Requested.Nodes, list.Reviewed.Nodes} {
 		for _, n := range nodes {
-			r, ok := f.cache[n.ID]
+			c, ok := f.cache[n.ID]
 			if !ok || seen[n.ID] {
 				continue
 			}
 			seen[n.ID] = true
-			s.Review = append(s.Review, convert(r, s.Login, false, i == 0))
+			s.Review = append(s.Review, convert(c.PR, s.Login, false, i == 0))
 		}
 	}
+	f.saved, f.at = s, time.Now()
+	f.save()
 	return s, nil
 }
 
@@ -512,15 +572,30 @@ func convert(r rawPR, me string, mine, requested bool) PR {
 		}
 		p.Threads = append(p.Threads, th)
 	}
+	p.ReviewersComplete = r.ReviewRequests.PageInfo != nil && !r.ReviewRequests.PageInfo.HasNextPage &&
+		r.LatestReviews.PageInfo != nil && !r.LatestReviews.PageInfo.HasNextPage
 	for _, rv := range r.LatestReviews.Nodes {
-		if rv.Author != nil {
-			p.Reviewers = append(p.Reviewers, Reviewer{Login: rv.Author.Login, State: rv.State})
+		if rv.Author == nil || rv.Author.Login == "" {
+			p.ReviewersComplete = false
+			continue
 		}
+		p.Reviewers = append(p.Reviewers, Reviewer{Login: rv.Author.Login, State: rv.State, Kind: "user"})
 	}
 	for _, rq := range r.ReviewRequests.Nodes {
-		if who := rq.RequestedReviewer; who != nil {
-			p.Reviewers = append(p.Reviewers, Reviewer{Login: who.Login + who.Name, State: "REQUESTED"})
+		who := rq.RequestedReviewer
+		if who == nil {
+			p.ReviewersComplete = false
+			continue
 		}
+		name, kind := who.Login, "user"
+		if who.Typename == "Team" || who.Typename == "EnterpriseTeam" {
+			name, kind = who.Name, "team"
+		}
+		if name == "" || (who.Typename != "User" && who.Typename != "Bot" && who.Typename != "Mannequin" && kind != "team") {
+			p.ReviewersComplete = false
+			continue
+		}
+		p.Reviewers = append(p.Reviewers, Reviewer{Login: name, State: "REQUESTED", Kind: kind})
 	}
 	if n := r.Commits.Nodes; len(n) > 0 {
 		p.LastCommit = n[0].Commit.CommittedDate

@@ -8,6 +8,7 @@ import (
 	"github.com/rohansharmasitoula/cutie/internal/github"
 	"github.com/rohansharmasitoula/cutie/internal/herdr"
 	"github.com/rohansharmasitoula/cutie/internal/omp"
+	"github.com/rohansharmasitoula/cutie/internal/state"
 	"github.com/rohansharmasitoula/cutie/internal/system"
 	"github.com/rohansharmasitoula/cutie/internal/tracker"
 )
@@ -16,10 +17,14 @@ import (
 // The live one talks to gh, herdr, omp and the machine; the demo one serves made-up data.
 // Calls run inside tea.Cmd goroutines, one poll of each kind at a time.
 type backend interface {
+	// Saved is what the last run knew, for the first screen; empty without a cache.
+	Saved() savedData
 	Snapshot() (github.Snapshot, error)
 	Agents() ([]herdr.Agent, error)
 	Tail(agent string, lines int) ([]string, error)
 	Limits() ([]omp.Limit, error)
+	// GPT is each logged-in ChatGPT account's plan windows.
+	GPT() ([]omp.Account, error)
 	Stats() (omp.Stats, error)
 	// System is the machine's CPU and memory use.
 	System() (system.Stats, error)
@@ -44,7 +49,7 @@ func newBackend(cfg config.Config) backend {
 	if cfg.Demo {
 		return newDemoBackend()
 	}
-	b := &liveBackend{root: cfg.Root, gh: github.NewFetcher(), meter: omp.NewCostMeter(), trackers: map[tracker.Source]tracker.Fetcher{}}
+	b := &liveBackend{root: cfg.Root, hasOmp: cfg.HasOmp, gh: github.NewFetcher(prCache()), meter: omp.NewCostMeter(), trackers: map[tracker.Source]tracker.Fetcher{}}
 	if cfg.ClickUp {
 		b.trackers[tracker.ClickUp] = tracker.NewClickUp(cfg.ClickUpToken)
 	}
@@ -56,13 +61,18 @@ func newBackend(cfg config.Config) backend {
 
 type liveBackend struct {
 	root     string
+	hasOmp   bool
 	gh       *github.Fetcher
 	meter    *omp.CostMeter
 	trackers map[tracker.Source]tracker.Fetcher
 }
 
 func (b *liveBackend) Tasks(src tracker.Source) ([]tracker.Task, error) {
-	return b.trackers[src].Tasks()
+	ts, err := b.trackers[src].Tasks()
+	if err == nil {
+		_ = state.SaveCache(taskCache(src), ts) // a miss only costs the next start its head start
+	}
+	return ts, err
 }
 
 func (b *liveBackend) Snapshot() (github.Snapshot, error) {
@@ -86,6 +96,7 @@ func (b *liveBackend) Tail(agent string, lines int) ([]string, error) {
 	return herdr.AgentTail(agent, lines)
 }
 func (b *liveBackend) Limits() ([]omp.Limit, error)  { return omp.FetchLimits() }
+func (b *liveBackend) GPT() ([]omp.Account, error)   { return fetchGPT(b.hasOmp) }
 func (b *liveBackend) Stats() (omp.Stats, error)     { return omp.FetchStats(b.root) }
 func (b *liveBackend) System() (system.Stats, error) { return system.Fetch() }
 
@@ -132,6 +143,7 @@ func (b *demoBackend) Agents() ([]herdr.Agent, error) {
 }
 func (b *demoBackend) Tail(agent string, _ int) ([]string, error) { return demoTail(agent), nil }
 func (b *demoBackend) Limits() ([]omp.Limit, error)               { l, _, _ := demoUsage(); return l, nil }
+func (b *demoBackend) GPT() ([]omp.Account, error)                { return demoGPT(), nil }
 func (b *demoBackend) Stats() (omp.Stats, error)                  { _, s, _ := demoUsage(); return s, nil }
 func (b *demoBackend) System() (system.Stats, error)              { return demoSystem(), nil }
 func (b *demoBackend) Tasks(src tracker.Source) ([]tracker.Task, error) {
