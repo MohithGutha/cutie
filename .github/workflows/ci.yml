@@ -10,6 +10,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # the coverage gate needs the history back to the last upstream merge
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
@@ -19,12 +21,11 @@ jobs:
         run: go vet ./...
       - name: build
         run: go build ./...
-      - name: test (race detector, every statement covered)
+      - name: test (race detector, every fork statement covered)
         run: |
           go test -race -coverpkg=./... -coverprofile=coverage.out ./...
           go tool cover -func=coverage.out | tail -1
-          # The total is rounded, so one untested statement in thousands still reads 100.0%:
-          # check every block instead. -coverpkg lists a block once per test binary, and it
-          # is covered when any of them ran it.
-          awk 'NR > 1 { if ($NF > 0) hit[$1] = 1; else if (!($1 in hit)) hit[$1] = 0 }
-               END { for (b in hit) if (!hit[b]) { print "not covered: " b; n++ }; exit (n > 0) }' coverage.out
+          # Every block on a line the fork adds or changes must run in a test; upstream's own
+          # code keeps upstream's coverage. The base is the upstream commit last merged.
+          git fetch --no-tags --quiet https://github.com/rohansharmasitoula/cutie.git main
+          scripts/fork-coverage.sh coverage.out "$(git merge-base HEAD FETCH_HEAD)"
