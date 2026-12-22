@@ -2,11 +2,11 @@
 
 ## Supported versions
 
-Only the latest release gets security fixes. Update with `go install github.com/rohansharmasitoula/cutie@latest` or download the newest binary from [Releases](https://github.com/rohansharmasitoula/cutie/releases).
+This fork follows upstream cutie's releases: a security fix reaches it when that release is merged in and cutie is rebuilt, as **Updating** in the [README](README.md#updating) describes. Upstream's `go install` and release binaries install upstream cutie, not this fork.
 
 ## Reporting a vulnerability
 
-Please **don't open a public issue**. Report it privately through GitHub instead: [Security → Report a vulnerability](https://github.com/rohansharmasitoula/cutie/security/advisories/new).
+Please **don't open a public issue**. Report it privately through GitHub instead. A problem in upstream cutie's code goes to upstream: [Security → Report a vulnerability](https://github.com/rohansharmasitoula/cutie/security/advisories/new). One in this fork's own changes goes to this repository's owner privately: **Security → Report a vulnerability**, when they have turned it on.
 
 Include what you found, how to reproduce it and what an attacker could do with it. You'll get a reply within a week; once a fix is released, the advisory is published with credit to you unless you'd rather stay anonymous.
 

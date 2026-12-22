@@ -36,29 +36,26 @@ cutie lists your open PRs and the PRs waiting for your review, tells you which o
 | A coding agent herdr supports (`omp`, `claude`, `codex`, …) | Works on the PRs | ✅ |
 | [`omp`](https://github.com/can1357/oh-my-pi) | Claude plan limits; usage and agent costs for omp sessions | Optional |
 
-macOS and Linux. Go 1.26+ to build or `go install`; the release binaries need no Go.
+macOS and Linux, and Go 1.26+ to build it.
 
 ## Install
 
-```sh
-go install github.com/rohansharmasitoula/cutie@latest
-```
-
-Or from a clone:
+This fork is built from a clone. `go install github.com/rohansharmasitoula/cutie@latest` and the binaries on upstream's Releases page install upstream cutie, not this fork.
 
 ```sh
-git clone https://github.com/rohansharmasitoula/cutie
+git clone <this fork's URL> cutie
 cd cutie
+git remote add upstream https://github.com/rohansharmasitoula/cutie
 go build -o ~/.local/bin/cutie .
 ```
 
-Or download a binary for macOS or Linux (Intel or ARM) from [Releases](https://github.com/rohansharmasitoula/cutie/releases), unpack it and put `cutie` on your `PATH`.
+Put `~/.local/bin` on your `PATH` if it isn't already. Your settings live in cutie's own folder, not in the clone (see [Configuration](#configuration)); a `config.toml` at the top of the clone is ignored by git, so a copy made there by mistake can't be committed.
 
 ### Updating
 
-This fork follows upstream cutie's releases. It checks for a newer one when it starts and every 12 hours. When there is one, the top bar shows `⬆ upstream vX.Y.Z`, and the Activity panel and `?` help say to merge it into the fork: `git fetch upstream && git merge upstream/main`. A fresh clone of the fork has no `upstream` remote, so add it once first: `git remote add upstream https://github.com/rohansharmasitoula/cutie`; the notice says so too. It never suggests installing upstream's release, which would replace the fork. `updates.check = false` turns the check off, and then cutie makes no release call at all. `cutie --version` shows what you have.
+This fork follows upstream cutie's releases. It checks for a newer one when it starts and every 12 hours. When there is one, the top bar shows `⬆ upstream vX.Y.Z`, and the Activity panel and `?` help say to merge it into the fork: `git fetch upstream && git merge upstream/main`, then rebuild with the `go build` line above. Install adds the `upstream` remote; a clone made another way needs it once: `git remote add upstream https://github.com/rohansharmasitoula/cutie`, and the notice says so too. It never suggests installing upstream's release, which would replace the fork. `updates.check = false` turns the check off, and then cutie makes no release call at all. `cutie --version` shows what you have.
 
-To hear about new versions, open the repo on GitHub and choose **Watch → Custom → Releases**. Each release lists its changes, and [CHANGELOG.md](CHANGELOG.md) keeps the full history, including what's merged but not released yet.
+To hear about upstream's new versions, open [upstream cutie](https://github.com/rohansharmasitoula/cutie) on GitHub and choose **Watch → Custom → Releases**. Each release lists its changes, and [CHANGELOG.md](CHANGELOG.md) keeps the full history, including what's merged but not released yet.
 
 ## Quick start
 

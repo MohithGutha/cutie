@@ -13,8 +13,9 @@ Thanks for helping. Bug reports, ideas and pull requests are all welcome.
 You need Go 1.26+ (see `go.mod`). `gh` and herdr are only needed to run cutie against real PRs; demo mode needs neither.
 
 ```sh
-git clone https://github.com/rohansharmasitoula/cutie
+git clone <this fork's URL> cutie
 cd cutie
+git remote add upstream https://github.com/rohansharmasitoula/cutie
 go build -o cutie .
 CUTIE_DEMO=1 ./cutie
 ```

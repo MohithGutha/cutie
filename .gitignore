@@ -2,3 +2,5 @@
 *.test
 coverage.out
 dist/
+# A personal config copied into the clone by mistake; cutie reads its own folder
+/config.toml
