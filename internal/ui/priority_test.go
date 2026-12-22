@@ -124,9 +124,37 @@ func TestTheActionsMenuSaysWhatLessThanDoes(t *testing.T) {
 	}
 }
 
+// A moved review takes the mark of the one it passes, so the marked reviews stay
+// together at the top and the order you made survives the next refresh.
+func TestAMovedReviewTakesTheMarkOfTheOneItPasses(t *testing.T) {
+	m, _ := fixture(t)
+	m.review = append(m.review, byAuthor(6, "carol", github.StatusToReview), byAuthor(7, "dan", github.StatusToReview))
+	m.queue = state.Queue{"acme/api#5", "acme/api#6", "acme/api#7"}
+	m = keys(t, m, "2")
+	m = keys(t, cursorTo(t, m, isPR(5)), "<")
+	frontIs(t, m, "acme/api#5")
+	for _, c := range []struct {
+		n            int
+		key          string
+		queue, front string
+	}{
+		{6, "<", "acme/api#6 acme/api#5 acme/api#7", "acme/api#5 acme/api#6"}, // up past a marked one
+		{6, ">", "acme/api#5 acme/api#6 acme/api#7", "acme/api#5 acme/api#6"}, // down past a marked one
+		{6, ">", "acme/api#5 acme/api#7 acme/api#6", "acme/api#5"},            // down past an unmarked one
+		{6, "<", "acme/api#5 acme/api#6 acme/api#7", "acme/api#5"},            // up past an unmarked one
+	} {
+		m = keys(t, cursorTo(t, m, isPR(c.n)), c.key)
+		queueIs(t, m, c.queue)
+		frontIs(t, m, strings.Fields(c.front)...)
+		if m.orderQueue() { // what the next refresh does
+			t.Fatalf("%d %s: the refresh reordered the queue: %v", c.n, c.key, m.queue)
+		}
+	}
+}
+
 // < on the first queued review puts it first: it stays ahead of reviews.priority PRs
 // queued later and of reviews put first before it. Getting to the top is not enough.
-// > takes the mark off the review it moves, and so does taking it out of the queue.
+// > past a review without the mark takes it off, and so does taking it out of the queue.
 func TestLessThanOnTheFirstReviewPutsItFirst(t *testing.T) {
 	m, _ := fixture(t)
 	m.cfg.Priority = []string{"alice"}

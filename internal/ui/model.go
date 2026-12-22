@@ -1402,8 +1402,10 @@ func (m model) toggleQueue() model {
 
 // moveQueued moves the selected queued review one place earlier or later. < on the
 // first one puts it first: marked ↑, it stays ahead of reviews.priority PRs queued
-// later, which otherwise join ahead of everyone else's. > takes that mark off the
-// review it moves, as it is no longer first.
+// later, which otherwise join ahead of everyone else's. A moved review takes the mark
+// of the one it passes: up past a marked review it is put first too, down past an
+// unmarked one it is no longer. The marked reviews stay together at the top, so
+// orderQueue keeps the order you made.
 func (m model) moveQueued(earlier bool) model {
 	p := m.selectedPR()
 	if p == nil {
@@ -1421,7 +1423,9 @@ func (m model) moveQueued(earlier bool) model {
 		m.saveQueue(fmt.Sprintf("put #%d first: it stays ahead of reviews.priority PRs queued later", p.Number))
 	case j < len(m.queue):
 		m.queue[i], m.queue[j] = m.queue[j], m.queue[i]
-		if !earlier {
+		if m.front[m.queue[i]] {
+			m.front[p.Key()] = true
+		} else {
 			delete(m.front, p.Key())
 		}
 		m.saveQueue("Review queue reordered")
