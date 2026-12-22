@@ -2,15 +2,19 @@
 package ui
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"github.com/rohansharmasitoula/cutie/internal/agents"
+	"github.com/rohansharmasitoula/cutie/internal/clone"
 	"github.com/rohansharmasitoula/cutie/internal/clones"
 	"github.com/rohansharmasitoula/cutie/internal/config"
 	"github.com/rohansharmasitoula/cutie/internal/github"
 	"github.com/rohansharmasitoula/cutie/internal/herdr"
 	"github.com/rohansharmasitoula/cutie/internal/omp"
 	"github.com/rohansharmasitoula/cutie/internal/state"
+	"github.com/rohansharmasitoula/cutie/internal/system"
+	"github.com/rohansharmasitoula/cutie/internal/tracker"
 	"github.com/rohansharmasitoula/cutie/internal/usage"
 	"reflect"
 	"slices"
@@ -26,6 +30,8 @@ const (
 	agentPollInterval = 3 * time.Second
 	limitPollInterval = 60 * time.Second
 	statsPollInterval = 5 * time.Minute
+	// systemPollInterval is also the window CPU use is averaged over.
+	systemPollInterval = 3 * time.Second
 	// releasePollInterval is how often cutie looks for a newer release of itself.
 	releasePollInterval = 12 * time.Hour
 	tailLines           = 12
@@ -56,15 +62,25 @@ type limitsMsg struct {
 	limits []omp.Limit
 	err    error
 }
+type gptMsg struct {
+	accounts []omp.Account
+	err      error
+}
 type statsMsg struct {
 	stats usage.Stats
+	err   error
+}
+type systemMsg struct {
+	stats system.Stats
 	err   error
 }
 type ghTickMsg struct{}
 type agentTickMsg struct{}
 type limitTickMsg struct{}
 type statsTickMsg struct{}
+type systemTickMsg struct{}
 type releaseTickMsg struct{}
+type flowerTickMsg struct{}
 
 // releaseMsg carries the latest release tag; "" when it couldn't be read (offline, or
 // no release yet), which is not worth an error line.
@@ -74,6 +90,17 @@ type dispatchMsg struct {
 	err       error
 	started   string // the agent a start opened; "" for a prompt or a close
 	copilot   bool   // a copilot notice: the PR's saved autopilot goes once it lands
+}
+type readinessMsg struct {
+	token string
+	data  github.Readiness
+	err   error
+}
+type approvalMsg struct {
+	key    string
+	sha    string
+	result github.ApprovalResult
+	err    error
 }
 
 // ---- model ----
@@ -96,6 +123,7 @@ const (
 	inputNone inputMode = iota
 	inputFilter
 	inputPrompt
+	inputRepo // choosing the repo for a task's agent
 )
 
 type model struct {
@@ -104,18 +132,30 @@ type model struct {
 	be      backend
 	rate    github.RateLimit // GitHub GraphQL budget, from the last answer
 
-	login   string
-	mine    []github.PR
-	review  []github.PR
-	issues  []github.Issue
-	agents  []herdr.Agent
-	byName  map[string]herdr.Agent
-	limits  []omp.Limit
-	stats   *usage.Stats
-	watches state.Watches
-	queue   state.Queue       // review PRs waiting for the running review to finish
-	front   state.QueueFront  // queued PRs put first with A
-	seen    state.SeenReviews // review requests already listed; reviews.auto_queue queues new ones
+	login  string
+	mine   []github.PR
+	review []github.PR
+	issues []github.Issue
+	// tasks are each tracker's tasks from its last good poll; a tracker missing here
+	// has not answered yet.
+	tasks        map[tracker.Source][]tracker.Task
+	taskBusy     map[tracker.Source]bool   // a poll of the tracker is running
+	taskErr      map[tracker.Source]string // the tracker's last error, shown once
+	agents       []herdr.Agent
+	byName       map[string]herdr.Agent
+	limits       []omp.Limit
+	gpt          []omp.Account
+	gptErr       string
+	gptLoaded    bool // the first answer arrived
+	stats        *usage.Stats
+	sys          *system.Stats // machine CPU and memory; nil until the first reading
+	sysErr       bool          // the last reading failed; its error was shown once
+	watches      state.Watches
+	queue        state.Queue       // review PRs waiting for the running review to finish
+	front        state.QueueFront  // queued PRs put first (queueFirst)
+	seen         state.SeenReviews // review requests already listed; reviews.auto_queue queues new ones
+	queueMissing string
+	manualQueue  map[string]bool
 	// queueAfter is the earliest time the queue may pick its next review.
 	queueAfter time.Time
 	modes      state.Modes // review PR key → "autopilot"; others are copilot
@@ -130,16 +170,48 @@ type model struct {
 	tailFor string   // agent name the tail belongs to
 
 	// view state
-	tab        int // tabMine, tabReview or tabIssues
-	grouped    bool
-	sort       sortMode
-	hideBots   bool
-	hideDrafts bool
-	collapsed  map[string]bool // "tab/repo"
-	filter     string
-	mode       inputMode
-	input      textinput.Model
-	help       bool
+	tab                 int // tabMine, tabReview, tabIssues, tabClickUp or tabLinear
+	grouped             bool
+	byUser              bool // Review tab: group by PR author instead of repo
+	sort                sortMode
+	hideBots            bool
+	hideDrafts          bool
+	collapsed           map[string]bool // "tab/repo"
+	filter              string
+	mode                inputMode
+	input               textinput.Model
+	help                bool
+	narrowDetail        bool
+	detailOffset        int
+	flowerFrame         bool
+	logoFrame           int
+	flowerPulseUntil    time.Time
+	history             bool
+	historyCursor       int
+	actions             bool
+	usageView           bool
+	linkMode            bool
+	linkCursor          int
+	pendingURL          string
+	githubErr           string
+	confirmClone        string
+	cloneApproved       string
+	readiness           *github.Readiness
+	readinessFocus      string // PR and commit the details belong to
+	readinessToken      string
+	readinessLoading    bool
+	readinessError      string
+	readinessCancel     context.CancelFunc
+	approvePrompt       *approvalPrompt
+	approvalPending     map[string]bool
+	approvalNotice      string
+	approvalNoticeKey   string
+	approvalNoticeUntil time.Time
+	demoApprovals       map[string]string
+	taskUpdated         map[tracker.Source]time.Time
+	savedAt             time.Time                    // when the saved PRs on screen were fetched; zero without any
+	savedTasks          map[tracker.Source]bool      // trackers whose tasks are still the saved ones
+	details             map[string]*github.Readiness // complete PR details by readinessFocus
 
 	cursor    int
 	offset    int
@@ -149,13 +221,22 @@ type model struct {
 	refreshed time.Time
 	status    string
 	statusErr bool
+	statusAt  time.Time
 	paused    bool      // watchers paused by the spending guard
 	agentBusy bool      // an agent poll is running (it owns the cost meter)
 	watchedAt time.Time // last watcher run
 	sizes     state.Sizes
 	drag      border // the border being dragged with the mouse
-	// confirmClose is the agent name awaiting a second `x` to close its pane.
-	confirmClose string
+	// agentSel is the agentID highlighted in the Agents panel, "" while the keys act on
+	// the list; agentsOffset is how far the panel is scrolled.
+	agentSel     string
+	agentsOffset int
+	// confirmClose is the agent awaiting a second `x` to close its pane.
+	confirmClose herdr.Agent
+	// pick is the open repo picker; lastRepo is the repo last picked per ClickUp list or
+	// Linear team (pickKey), offered first next time.
+	pick     *picker
+	lastRepo map[string]string
 }
 
 func newModel(cfg config.Config, ps agents.Prompts, w state.Watches, q state.Queue, f state.QueueFront, md state.Modes, s state.Sizes, seen state.SeenReviews) model {
@@ -163,16 +244,32 @@ func newModel(cfg config.Config, ps agents.Prompts, w state.Watches, q state.Que
 	in.Prompt = ""
 	m := model{
 		cfg: cfg, prompts: ps, be: newBackend(cfg), watches: w, queue: q, front: f, modes: md, sizes: s, seen: seen,
-		inflight: map[string]bool{}, started: map[string]time.Time{}, byName: map[string]herdr.Agent{}, collapsed: map[string]bool{},
-		grouped: true, hideBots: true, loading: true, input: in,
+		approvalPending: map[string]bool{},
+		demoApprovals:   map[string]string{},
+		inflight:        map[string]bool{}, started: map[string]time.Time{}, byName: map[string]herdr.Agent{}, collapsed: map[string]bool{},
+		manualQueue: map[string]bool{},
+		tasks:       map[tracker.Source][]tracker.Task{}, taskBusy: map[tracker.Source]bool{}, taskErr: map[tracker.Source]string{},
+		taskUpdated: map[tracker.Source]time.Time{},
+		lastRepo:    map[string]string{},
+		grouped:     true, byUser: true, hideBots: true, loading: true, input: in,
 	}
 	if cfg.Demo { // never show or overwrite the user's real watches, queue and modes
+		m.sizes = state.DefaultSizes()
 		mine, _ := demoPRs()
 		m.watches = state.Watches{mine[0].Key(): agents.Baseline(mine[0]), mine[1].Key(): agents.Baseline(mine[1])}
 		m.queue = nil
 		m.modes = state.Modes{}      // every review starts on copilot; m shows the switch
 		m.seen = state.SeenReviews{} // so the demo's first list is only recorded
 		m.events = demoEvents()
+	}
+	s0 := m.be.Saved()
+	m.savedAt, m.savedTasks, m.details = s0.at, map[tracker.Source]bool{}, s0.details
+	m.login, m.mine, m.review, m.issues = s0.prs.Login, s0.prs.Mine, s0.prs.Review, s0.prs.Issues
+	for src, ts := range s0.tasks {
+		m.tasks[src], m.savedTasks[src] = ts, true
+	}
+	if m.details == nil {
+		m.details = map[string]*github.Readiness{}
 	}
 	return m
 }
@@ -210,7 +307,7 @@ func (m model) toggleMode() (model, tea.Cmd) {
 		agents.Autopilot: "posts its review with a verdict and opens follow-up issues by itself",
 		agents.Copilot:   "drafts the review and follow-up issues and waits for your OK",
 	}[next]
-	m.addEvents(Event{time.Now(), EventInfo, fmt.Sprintf("%s → %s", ref(*p), next)})
+	m.addEvents(Event{At: time.Now(), Kind: EventInfo, Text: fmt.Sprintf("%s → %s", ref(*p), next), Key: p.Key()})
 	name, a, live := m.agentFor(*p)
 	if !live {
 		m.save("review modes", m.modes.Save, fmt.Sprintf("#%d → %s: its reviewer %s", p.Number, next, what))
@@ -285,7 +382,7 @@ func (m *model) autoQueue() {
 		m.orderQueue()
 		m.watches[p.Key()] = request
 		added = true
-		m.addEvents(Event{now, EventInfo, fmt.Sprintf("auto-queued %s from @%s (%s)", ref(p), p.Author, m.queuedNote(p))})
+		m.addEvents(Event{At: now, Kind: EventInfo, Text: fmt.Sprintf("auto-queued %s from @%s (%s)", ref(p), p.Author, m.queuedNote(p)), Key: p.Key()})
 	}
 	for k, s := range m.seen.Reviews {
 		if _, ok := next.Reviews[k]; ok || first {
@@ -338,14 +435,21 @@ func (m *model) pruneModes() {
 }
 
 // Init loads everything once and starts one tick loop per data source. Ticks are only
-// rescheduled by their own handler, so manual refreshes never add loops. With
+// rescheduled by their own handler, so manual refreshes never add loops. System stats
+// wait for their first tick: CPU use is averaged since the previous reading. With
 // updates.check off the release loop never starts, so no release is ever looked up.
 func (m model) Init() tea.Cmd {
-	cmds := []tea.Cmd{m.fetchPRs(), m.fetchLimits(), m.fetchStats(),
+	cmds := []tea.Cmd{m.fetchPRs(), m.fetchLimits(), m.fetchGPT(), m.fetchStats(),
 		func() tea.Msg { return agentTickMsg{} },
-		m.tick(ghTickMsg{}), m.tick(limitTickMsg{}), m.tick(statsTickMsg{})}
+		m.tick(ghTickMsg{}), m.tick(limitTickMsg{}), m.tick(statsTickMsg{}), m.tick(systemTickMsg{})}
 	if m.cfg.UpdateCheck {
 		cmds = append(cmds, m.fetchRelease(), m.tick(releaseTickMsg{}))
+	}
+	if !m.cfg.NoAnimation {
+		cmds = append(cmds, m.tick(flowerTickMsg{}))
+	}
+	if len(m.sources()) > 0 {
+		cmds = append(cmds, m.fetchTasks(), m.tick(taskTickMsg{}))
 	}
 	return tea.Batch(cmds...)
 }
@@ -353,14 +457,18 @@ func (m model) Init() tea.Cmd {
 func (m model) tick(msg tea.Msg) tea.Cmd {
 	d := agentPollInterval
 	switch msg.(type) {
-	case ghTickMsg:
+	case ghTickMsg, taskTickMsg:
 		d = m.cfg.Interval
 	case limitTickMsg:
 		d = limitPollInterval
 	case statsTickMsg:
 		d = statsPollInterval
+	case systemTickMsg:
+		d = systemPollInterval
 	case releaseTickMsg:
 		d = releasePollInterval
+	case flowerTickMsg:
+		d = 900 * time.Millisecond
 	}
 	return tea.Tick(d, func(time.Time) tea.Msg { return msg })
 }
@@ -442,6 +550,22 @@ func (m model) fetchStats() tea.Cmd {
 	}
 }
 
+func (m model) fetchGPT() tea.Cmd {
+	be := m.be
+	return func() tea.Msg {
+		a, err := be.GPT()
+		return gptMsg{a, err}
+	}
+}
+
+func (m model) fetchSystem() tea.Cmd {
+	be := m.be
+	return func() tea.Msg {
+		s, err := be.System()
+		return systemMsg{s, err}
+	}
+}
+
 func (m model) fetchRelease() tea.Cmd {
 	be := m.be
 	return func() tea.Msg {
@@ -454,11 +578,20 @@ func (m model) fetchRelease() tea.Cmd {
 }
 
 func (m *model) setStatus(s string, isErr bool) {
-	m.status, m.statusErr = s, isErr
+	m.status, m.statusErr, m.statusAt = s, isErr, time.Now()
 }
 
 func (m *model) addEvents(evs ...Event) {
 	m.events = append(evs, m.events...)
+	for _, e := range evs {
+		if e.Kind == EventGood {
+			m.flowerPulseUntil = time.Now().Add(2 * time.Second)
+			break
+		}
+	}
+	if len(evs) > 0 && !m.statusErr {
+		m.setStatus(evs[0].Text, false)
+	}
 	if len(m.events) > maxEvents {
 		m.events = m.events[:maxEvents]
 	}
@@ -473,53 +606,86 @@ func (m model) cloneFor(repo string) (string, config.Folder, error) {
 	return clones.Find(m.cfg.Folders, repo)
 }
 
+// cloneRoot is the folder a missing clone is made in: the first configured one.
+func (m model) cloneRoot() config.Folder {
+	if len(m.cfg.Folders) == 0 { // only in tests: Load always sets one
+		return config.Folder{}
+	}
+	return m.cfg.Folders[0]
+}
+
+// repoDir is repo's clone, for the callers that only ask whether there is one (see
+// cloneFor).
+func (m model) repoDir(repo, _ string) (string, error) {
+	dir, _, err := m.cloneFor(repo)
+	return dir, err
+}
+
 // ---- list items ----
 
 const (
 	tabMine = iota
 	tabReview
 	tabIssues
-	tabCount
+	tabClickUp
+	tabLinear
 )
 
-// item is one list row: a repo header, a PR or an issue.
+// item is one list row: a group header, a PR, an issue or a task.
 type item struct {
 	header bool
-	repo   string // the group's key: owner/name
+	repo   string // the group: a repo (owner/name), "@author", a ClickUp list or a Linear team
 	label  string // how the group is named on screen (see repoLabels)
 	count  int
 	pr     *github.PR
 	issue  *github.Issue
-	depth  int // stack depth inside a repo group
+	task   *tracker.Task
+	depth  int // stack depth inside a repo group, or subtask depth
+	subs   int // a task's listed subtasks
 }
 
-// work is what an agent works on, a PR or an issue, as the agent actions need it.
+// work is what an agent works on, a PR, an issue or a task, as the agent actions need it.
+// A task's repo is set when its agent starts, from CUTIE_REPO_MAP or the picker.
 type work struct {
 	key, url, repo, repoName string
-	number                   int
 	agent, tab               string // herdr agent name and tab label
+	label                    string // how messages name it: "#412", "ENG-123"
 }
 
 func prWork(p github.PR) work {
-	return work{p.Key(), p.URL, p.Repo, p.RepoName, p.Number, agents.Name(p), agents.TabLabel(p)}
+	return work{p.Key(), p.URL, p.Repo, p.RepoName, agents.Name(p), agents.TabLabel(p), fmt.Sprintf("#%d", p.Number)}
 }
 
 func issueWork(i github.Issue) work {
-	return work{i.Key(), i.URL, i.Repo, i.RepoName, i.Number, agents.IssueName(i), agents.IssueTabLabel(i)}
+	return work{i.Key(), i.URL, i.Repo, i.RepoName, agents.IssueName(i), agents.IssueTabLabel(i), fmt.Sprintf("#%d", i.Number)}
 }
 
-// work is the row's PR or issue; repo headers have none.
+// work is the row's PR, issue or task; group headers have none.
 func (it item) work() (work, bool) {
 	switch {
 	case it.pr != nil:
 		return prWork(*it.pr), true
 	case it.issue != nil:
 		return issueWork(*it.issue), true
+	case it.task != nil:
+		return taskWork(*it.task), true
 	}
 	return work{}, false
 }
 
 func (m model) collapseKey(repo string) string { return fmt.Sprintf("%d/%s", m.tab, repo) }
+
+// groupByUser reports whether the PR list is grouped by author rather than repo.
+func (m model) groupByUser() bool { return m.grouped && m.byUser && m.tab == tabReview }
+
+// groupKey is the header a PR sits under: "@author" or the repo as owner/name, which
+// repoLabels shows by its short name unless two repos share it.
+func (m model) groupKey(p github.PR) string {
+	if m.groupByUser() {
+		return "@" + p.Author
+	}
+	return p.Repo
+}
 
 func (m model) visiblePRs() []github.PR {
 	src := m.mine
@@ -542,7 +708,7 @@ func (m model) visiblePRs() []github.PR {
 }
 
 func (m model) hiddenCount() int {
-	if m.tab == tabIssues {
+	if m.tab != tabMine && m.tab != tabReview {
 		return 0 // bots and drafts are PR filters
 	}
 	src := m.mine
@@ -581,7 +747,12 @@ func (m model) sortPRs(prs []github.PR) {
 // GitHub user names ignore case. The pointer receiver keeps a sort, which asks twice per
 // comparison, from copying the model each time.
 func (m *model) isPriority(p github.PR) bool {
-	return !p.Mine && slices.ContainsFunc(m.cfg.Priority, func(name string) bool { return strings.EqualFold(name, p.Author) })
+	return !p.Mine && m.priorityAuthor(p.Author)
+}
+
+// priorityAuthor says whether login is in reviews.priority.
+func (m *model) priorityAuthor(login string) bool {
+	return slices.ContainsFunc(m.cfg.Priority, func(name string) bool { return strings.EqualFold(name, login) })
 }
 
 // longLived are shared branches that release PRs come from; PRs targeting them are
@@ -592,16 +763,22 @@ var longLived = map[string]bool{
 }
 
 // items is the list as displayed: repo headers (when grouped) and PRs, with stacked
-// PRs (base branch = another listed PR's branch) indented under their parent.
+// PRs (base branch = another listed PR's branch) indented under their parent. Groups
+// with an agent on one of their PRs come first, and inside a group so do those PRs, taken
+// out of their stack when the PR they build on has no agent; the rest keep their name
+// order and the sort.
 func (m model) items() []item {
 	if m.tab == tabIssues {
 		return m.issueItems()
+	}
+	if src, ok := tabSource(m.tab); ok {
+		return m.taskItems(src)
 	}
 	prs := m.visiblePRs()
 	byRepo := map[string][]*github.PR{}
 	var repos []string
 	for i := range prs {
-		r := prs[i].Repo
+		r := m.groupKey(prs[i])
 		if _, ok := byRepo[r]; !ok {
 			repos = append(repos, r)
 		}
@@ -616,6 +793,11 @@ func (m model) items() []item {
 		return out
 	}
 	sortRepos(repos, labels)
+	busyGroup := map[string]bool{}
+	for _, r := range repos {
+		busyGroup[r] = slices.ContainsFunc(byRepo[r], func(p *github.PR) bool { return m.busy(*p) })
+	}
+	sort.SliceStable(repos, func(i, j int) bool { return busyGroup[repos[i]] && !busyGroup[repos[j]] })
 	var out []item
 	for _, r := range repos {
 		group := byRepo[r]
@@ -623,36 +805,68 @@ func (m model) items() []item {
 		if m.collapsed[m.collapseKey(r)] {
 			continue
 		}
-		branch := map[string]*github.PR{}
+		var active, rest []*github.PR
 		for _, p := range group {
-			branch[p.Branch] = p
-		}
-		children := map[string][]*github.PR{}
-		var roots []*github.PR
-		for _, p := range group {
-			// A stack is the same author's PR built on another of their PR branches; a PR
-			// that merely targets a shared branch (staging) is not stacked on its release PR.
-			if parent, ok := branch[p.Base]; ok && parent != p && parent.Author == p.Author && !longLived[parent.Branch] {
-				children[parent.Branch] = append(children[parent.Branch], p)
+			if m.busy(*p) {
+				active = append(active, p)
 			} else {
-				roots = append(roots, p)
+				rest = append(rest, p)
 			}
 		}
-		seen := map[*github.PR]bool{}
-		var walk func(p *github.PR, depth int)
-		walk = func(p *github.PR, depth int) {
-			if seen[p] { // a branch cycle cannot happen on GitHub, but never loop
-				return
-			}
-			seen[p] = true
-			out = append(out, item{repo: r, label: labels[r], pr: p, depth: depth})
-			for _, c := range children[p.Branch] {
-				walk(c, depth+1)
+		out = append(append(out, stacked(r, labels[r], active)...), stacked(r, labels[r], rest)...)
+	}
+	if m.groupByUser() { // the header names the author; each row names its repo as a repo header would
+		seen := map[string]bool{}
+		var rs []string
+		for _, p := range prs {
+			if !seen[p.Repo] {
+				seen[p.Repo] = true
+				rs = append(rs, p.Repo)
 			}
 		}
-		for _, p := range roots {
-			walk(p, 0)
+		names := repoLabels(rs)
+		for i := range out {
+			if !out[i].header {
+				out[i].label = names[out[i].pr.Repo]
+			}
 		}
+	}
+	return out
+}
+
+// stacked is the PRs of group repo, named label, in their order, each followed by the ones
+// built on it.
+func stacked(repo, label string, prs []*github.PR) []item {
+	branch := map[string]*github.PR{}
+	for _, p := range prs {
+		branch[p.Branch] = p
+	}
+	children := map[string][]*github.PR{}
+	var roots []*github.PR
+	for _, p := range prs {
+		// A stack is the same author's PR built on another of their PR branches; a PR
+		// that merely targets a shared branch (staging) is not stacked on its release PR.
+		if parent, ok := branch[p.Base]; ok && parent != p && parent.Author == p.Author && !longLived[parent.Branch] {
+			children[parent.Branch] = append(children[parent.Branch], p)
+		} else {
+			roots = append(roots, p)
+		}
+	}
+	var out []item
+	seen := map[*github.PR]bool{}
+	var walk func(p *github.PR, depth int)
+	walk = func(p *github.PR, depth int) {
+		if seen[p] { // a branch cycle cannot happen on GitHub, but never loop
+			return
+		}
+		seen[p] = true
+		out = append(out, item{repo: repo, label: label, pr: p, depth: depth})
+		for _, c := range children[p.Branch] {
+			walk(c, depth+1)
+		}
+	}
+	for _, p := range roots {
+		walk(p, 0)
 	}
 	return out
 }
@@ -680,32 +894,48 @@ func (m model) visibleIssues() []github.Issue {
 // issueItems lists issues, under repo headers when grouped.
 func (m model) issueItems() []item {
 	is := m.visibleIssues()
-	byRepo := map[string][]*github.Issue{}
-	var repos []string
-	for k := range is {
-		r := is[k].Repo
-		if _, ok := byRepo[r]; !ok {
-			repos = append(repos, r)
+	return m.groupRows(len(is), true, func(k int) string { return is[k].Repo }, func(k int) item { return item{issue: &is[k]} })
+}
+
+// groupRows lists n rows, under a header per group (groups in label order, rows in their
+// order) when grouped, else as they come. group and row give row k's group and item.
+// Repo groups are named by repoLabels, a repo by its short name unless two share it;
+// other groups (a ClickUp list, a Linear team) by their own name.
+func (m model) groupRows(n int, repos bool, group func(k int) string, row func(k int) item) []item {
+	byGroup := map[string][]int{}
+	var groups []string
+	for k := range n {
+		g := group(k)
+		if _, ok := byGroup[g]; !ok {
+			groups = append(groups, g)
 		}
-		byRepo[r] = append(byRepo[r], &is[k])
+		byGroup[g] = append(byGroup[g], k)
 	}
-	labels := repoLabels(repos)
+	labels := repoLabels(groups)
+	if !repos {
+		for _, g := range groups {
+			labels[g] = g
+		}
+	}
 	if !m.grouped {
-		out := make([]item, len(is))
-		for k := range is {
-			out[k] = item{repo: is[k].Repo, label: labels[is[k].Repo], issue: &is[k]}
+		out := make([]item, n)
+		for k := range n {
+			out[k] = row(k)
+			out[k].label = labels[group(k)]
 		}
 		return out
 	}
-	sortRepos(repos, labels)
+	sortRepos(groups, labels)
 	var out []item
-	for _, r := range repos {
-		out = append(out, item{header: true, repo: r, label: labels[r], count: len(byRepo[r])})
-		if m.collapsed[m.collapseKey(r)] {
+	for _, g := range groups {
+		out = append(out, item{header: true, repo: g, label: labels[g], count: len(byGroup[g])})
+		if m.collapsed[m.collapseKey(g)] {
 			continue
 		}
-		for _, i := range byRepo[r] {
-			out = append(out, item{repo: r, label: labels[r], issue: i})
+		for _, k := range byGroup[g] {
+			it := row(k)
+			it.repo, it.label = g, labels[g]
+			out = append(out, it)
 		}
 	}
 	return out
@@ -775,24 +1005,61 @@ func (m model) agentFor(p github.PR) (string, herdr.Agent, bool) {
 	return name, a, live
 }
 
+// busy reports whether an agent is on p: starting, working or waiting for you.
+func (m model) busy(p github.PR) bool {
+	w := prWork(p)
+	if a, ok := m.byName[w.agent]; ok {
+		return a.Status == "working" || a.Status == "blocked"
+	}
+	return m.inflight[w.key]
+}
+
 // startCmd finds or creates the PR's pane and starts an agent there with the start prompt.
 func (m model) startCmd(p github.PR, note string) tea.Cmd {
-	dir, folder, dirErr := m.cloneFor(p.Repo)
-	prompt, err := m.prompts.Start(p, dir, m.modeFor(p))
-	return m.startWorkCmd(prWork(p), dir, folder, prompt, errors.Join(dirErr, err), note)
+	prompt, err := m.prompts.Start(p, m.workDir(p.Repo), m.modeFor(p))
+	return m.startWorkCmd(prWork(p), prompt, err, note)
+}
+
+// workDir is the clone repo's agent works in, for its prompt to name: the one cloneFor
+// finds, else where clone-on-confirm would make it (clone.Target creates nothing), else
+// "" (demo mode). Without a clone, the start fails in startWorkCmd unless one was
+// approved, so the prompt names a path only an agent that starts there reads.
+func (m model) workDir(repo string) string {
+	if dir, _, err := m.cloneFor(repo); err == nil {
+		return dir
+	}
+	if owner, name, err := clone.ParseRepo(repo); err == nil {
+		if dir, err := clone.Target(m.cloneRoot().Path, owner, name); err == nil {
+			return dir
+		}
+	}
+	return ""
 }
 
 // startWorkCmd finds or creates w's pane in its repo workspace and starts an agent
-// there with prompt. The pane opens in the clone at dir, or at the folder's top when
-// the folder says start_in = "folder"; the folder also picks the agent and its arguments.
-func (m model) startWorkCmd(w work, dir string, folder config.Folder, prompt string, err error, note string) tea.Cmd {
-	at := dir
-	if folder.StartIn == config.StartInFolder {
-		at = folder.Path
+// there with prompt. The pane opens in w's clone (see cloneFor), or at the folder's top
+// when the folder says start_in = "folder"; the folder also picks the agent and its
+// arguments. With no clone yet, one you approved is made first, in the first folder.
+func (m model) startWorkCmd(w work, prompt string, promptErr error, note string) tea.Cmd {
+	dir, folder, dirErr := m.cloneFor(w.repo)
+	approved, first := m.cloneApproved == w.key, m.cloneRoot()
+	if dirErr != nil && approved {
+		folder = first
 	}
 	kind, args := m.cfg.AgentFor(folder)
 	be := m.be
 	return func() tea.Msg {
+		err := promptErr
+		if err == nil && dirErr != nil && approved {
+			workflow := clone.Workflow{Runner: clone.HerdrRunner{Kind: kind, Args: args}}
+			dir, err = workflow.Clone(context.Background(), first.Path, w.repo)
+		} else if err == nil {
+			err = dirErr
+		}
+		at := dir
+		if folder.StartIn == config.StartInFolder {
+			at = folder.Path
+		}
 		if err == nil {
 			err = be.Start(w.repo, w.tab, at, w.agent, kind, prompt, args)
 		}
@@ -865,7 +1132,7 @@ func (m *model) runWatchers() []tea.Cmd {
 				m.queue = append(m.queue, p.Key())
 				m.orderQueue()
 				m.saveQueue("")
-				m.addEvents(Event{time.Now(), EventInfo, fmt.Sprintf("watcher queued %s (%s)", ref(p), m.queuedNote(p))})
+				m.addEvents(Event{At: time.Now(), Kind: EventInfo, Text: fmt.Sprintf("watcher queued %s (%s)", ref(p), m.queuedNote(p)), Key: p.Key()})
 			}
 			queued++
 			m.watches[p.Key()] = agents.Baseline(p)
@@ -890,7 +1157,7 @@ func (m *model) runWatchers() []tea.Cmd {
 			running++
 			cmds = append(cmds, m.startCmd(p, "watcher started "+name))
 		}
-		m.addEvents(Event{time.Now(), EventInfo, "watcher → " + name + " for " + ref(p)})
+		m.addEvents(Event{At: time.Now(), Kind: EventInfo, Text: "watcher → " + name + " for " + ref(p), Key: p.Key()})
 		if p.Mine {
 			cmds = append(cmds, m.notifyCmd("cutie: new feedback", ref(p)+": "+p.Title))
 		}
@@ -919,7 +1186,7 @@ func (m *model) runWatchers() []tea.Cmd {
 		if capped > 0 {
 			parts = append(parts, fmt.Sprintf("%d waiting: %d agents already running (agents.max_running)", capped, m.cfg.MaxAgents))
 		}
-		m.addEvents(Event{time.Now(), EventInfo, strings.Join(parts, " · ")})
+		m.addEvents(Event{At: time.Now(), Kind: EventInfo, Text: strings.Join(parts, " · ")})
 	}
 	for k := range m.watches {
 		if !open[k] { // merged or closed
@@ -960,6 +1227,13 @@ func (m model) ownAgents() int {
 			n++
 		}
 	}
+	for _, ts := range m.tasks {
+		for _, t := range ts {
+			if _, live := m.byName[agents.TaskName(t)]; m.inflight[t.Key()] && !live {
+				n++
+			}
+		}
+	}
 	return n
 }
 
@@ -974,6 +1248,9 @@ func (m model) queueHold() string {
 		return "loading"
 	case m.paused:
 		return "held by the spending guard"
+	}
+	if len(m.approvalPending) > 0 {
+		return "submitting approval"
 	}
 	for _, p := range m.review {
 		if m.inflight[p.Key()] {
@@ -1013,8 +1290,26 @@ func (m model) nextQueued() (github.PR, bool) {
 	return github.PR{}, false
 }
 
+// dropStarted takes PRs whose agent is already reviewing out of the queue: started from
+// its row or by another cutie, the review must not run a second time.
+func (m *model) dropStarted() {
+	dirty := false
+	for _, p := range m.review {
+		pos := m.queuePos(p.Key())
+		if name, a, live := m.agentFor(p); pos > 0 && live && a.Status == "working" {
+			m.queue = append(m.queue[:pos-1:pos-1], m.queue[pos:]...)
+			delete(m.front, p.Key())
+			dirty = true
+			m.addEvents(Event{At: time.Now(), Kind: EventInfo, Text: ref(p) + " left the review queue: " + name + " is already on it", Key: p.Key()})
+		}
+	}
+	if dirty {
+		m.saveQueue("")
+	}
+}
+
 // runQueue starts the next queued review when queueHold allows it. Queued PRs that were
-// merged, closed or no longer need a review leave the queue with an Activity line.
+// merged, closed or no longer need a review leave the queue with a history event.
 func (m *model) runQueue() tea.Cmd {
 	if len(m.queue) == 0 || m.queueHold() != "" {
 		return nil
@@ -1023,23 +1318,43 @@ func (m *model) runQueue() tea.Cmd {
 	for _, p := range m.review {
 		byKey[p.Key()] = p
 	}
-	// Save the queue as it is on return: a deferred m.queue.Save would bind the queue
-	// before the loop takes the started PR off it.
-	defer m.saveQueue("")
+	dirty := false
+	defer func() {
+		if dirty {
+			m.saveQueue("")
+		}
+	}()
 	for len(m.queue) > 0 {
 		key := m.queue[0]
-		m.queue = m.queue[1:]
-		delete(m.front, key)
 		p, ok := byKey[key]
 		if !ok {
-			m.addEvents(Event{time.Now(), EventInfo, key + " left the review queue: merged or closed"})
+			m.queue = m.queue[1:]
+			delete(m.front, key)
+			dirty = true
+			m.addEvents(Event{At: time.Now(), Kind: EventInfo, Text: key + " left the review queue: merged or closed", Key: key})
 			continue
 		}
 		if !p.Status.Actionable() {
-			m.addEvents(Event{time.Now(), EventInfo, ref(p) + " left the review queue: " + p.Status.Label()})
+			m.queue = m.queue[1:]
+			delete(m.front, key)
+			dirty = true
+			m.addEvents(Event{At: time.Now(), Kind: EventInfo, Text: ref(p) + " left the review queue: " + p.Status.Label(), Key: p.Key()})
 			continue
 		}
 		name, _, live := m.agentFor(p)
+		if !live && !m.cfg.Demo {
+			if _, err := m.repoDir(p.Repo, p.RepoName); err != nil {
+				if m.queueMissing != key {
+					m.queueMissing = key
+					m.setStatus("Review queue paused: open "+ref(p)+" and confirm cloning its repository", true)
+				}
+				return nil
+			}
+		}
+		m.queue = m.queue[1:]
+		delete(m.front, key)
+		dirty = true
+		m.queueMissing = ""
 		note := fmt.Sprintf("review queue started %s (%d left)", name, len(m.queue))
 		var cmd tea.Cmd
 		switch {
@@ -1126,7 +1441,7 @@ func (m *model) actionable(p github.PR) bool {
 	return p.Status.Actionable()
 }
 
-// orderQueue puts the review queue in order: PRs put first with A, then PRs by people in
+// orderQueue puts the review queue in order: PRs put first, then PRs by people in
 // reviews.priority, then the rest, each group in the order it joined. It first drops
 // front marks whose PR has left the queue. It says whether anything changed.
 func (m *model) orderQueue() bool {
@@ -1203,25 +1518,46 @@ func (m model) activate() (model, tea.Cmd) {
 		m.setStatus(w.agent+" is already starting", false)
 		return m, nil
 	}
+	if it.task == nil && m.onlySavedPRs() || it.task != nil && m.savedTasks[it.task.Source] {
+		m.setStatus(w.label+" is from the saved copy: wait for the refresh before starting an agent", false)
+		return m, nil
+	}
 	var cmd tea.Cmd
-	if it.issue != nil {
-		dir, folder, dirErr := m.cloneFor(it.issue.Repo)
-		prompt, err := m.prompts.IssueStart(*it.issue, dir)
-		cmd = m.startWorkCmd(w, dir, folder, prompt, errors.Join(dirErr, err), "started "+w.agent)
-	} else {
+	switch {
+	case it.task != nil:
+		return m.startTask(*it.task) // starts at once with a mapped repo, else asks
+	case it.issue != nil:
+		prompt, err := m.prompts.IssueStart(*it.issue, m.workDir(w.repo))
+		cmd = m.startWorkCmd(w, prompt, err, "started "+w.agent)
+	default:
 		p := *it.pr
 		if !p.Status.Actionable() {
 			m.setStatus(fmt.Sprintf("#%d is %s: nothing for an agent to do", p.Number, p.Status.Label()), false)
 			return m, nil
 		}
-		cmd = m.startCmd(p, "started "+w.agent)
-		if i := m.queuePos(p.Key()); i != 0 { // started now, so the queue does not start it again
-			m.queue = append(m.queue[:i-1:i-1], m.queue[i:]...)
-			delete(m.front, p.Key())
-			m.saveQueue("")
+		if !p.Mine && !m.cfg.Demo {
+			if _, err := m.repoDir(w.repo, w.repoName); err != nil {
+				if m.confirmClone != w.key {
+					m.confirmClone = w.key
+					m.setStatus("No clone of "+w.repo+". Press enter again to start a clone agent in "+m.cloneRoot().Path+", then start the reviewer after verification.", false)
+					return m, nil
+				}
+				m.cloneApproved, m.confirmClone = w.key, ""
+			}
 		}
+		cmd = m.startCmd(p, "started "+w.agent)
+		m.cloneApproved = ""
+	}
+	if it.pr != nil && !it.pr.Mine && m.queuePos(w.key) > 0 {
+		m.manualQueue[w.key] = true
 	}
 	m.inflight[w.key] = true
+	if m.confirmClone == "" && it.pr != nil && !it.pr.Mine {
+		if _, err := m.repoDir(w.repo, w.repoName); err != nil {
+			m.setStatus("Cloning "+w.repo+" before starting reviewer…", false)
+			return m, cmd
+		}
+	}
 	m.setStatus("starting "+w.agent+"…", false)
 	return m, cmd
 }
@@ -1229,14 +1565,18 @@ func (m model) activate() (model, tea.Cmd) {
 func (m model) toggleWatch() model {
 	p := m.selectedPR()
 	if p == nil {
-		if it := m.selectedItem(); it != nil && it.issue != nil {
-			m.setStatus("watchers follow PRs; issues have none", false)
+		if it := m.selectedItem(); it != nil && (it.issue != nil || it.task != nil) {
+			m.setStatus("watchers follow PRs; issues and tasks have none", false)
 		}
 		return m
 	}
 	if _, ok := m.watches[p.Key()]; ok {
 		delete(m.watches, p.Key())
 		m.setStatus(fmt.Sprintf("stopped watching #%d", p.Number), false)
+	} else if m.onlySavedPRs() {
+		// A baseline from old data would count what happened since as new activity.
+		m.setStatus(fmt.Sprintf("#%d is from the saved copy: wait for the refresh before watching it", p.Number), false)
+		return m
 	} else {
 		// Baseline is the current state: only activity from now on triggers the agent.
 		m.watches[p.Key()] = agents.Baseline(*p)
@@ -1268,25 +1608,138 @@ func (m *model) save(what string, write func() error, ok string) {
 
 // Update applies msg, then keeps the cursor in range and the scroll offset following it.
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	was := m.selectedItem()
 	next, cmd := m.update(msg)
+	switch msg.(type) {
+	case agentRestMsg: // it selects the agent's row
+	case prsMsg, tasksMsg: // new data can move rows: stay on the one selected
+		next.selectAgain(was)
+	default:
+		// An agent starting or settling moves its PR's group and stack to the top, so stay
+		// on the selected row unless this message moved the cursor or reshaped the list.
+		if next.cursor == m.cursor && next.tab == m.tab && next.filter == m.filter && next.grouped == m.grouped && next.byUser == m.byUser {
+			next.selectAgain(was)
+		}
+	}
 	n := len(next.items())
 	next.cursor = max(min(next.cursor, n-1), 0)
 	next.offset = next.scroll()
+	readyCmd := next.syncReadiness()
+	if !next.wide() {
+		next.agentSel = "" // the Agents panel is not on the screen
+	}
+	if next.agentSel != "" && next.agentSel != m.agentSel {
+		cmd = tea.Batch(cmd, followLater(next.agentSel))
+	}
+	if w, _ := next.selectedWork(); next.agentSel == "" && w.agent != "" {
+		if old, _ := m.selectedWork(); old.agent != w.agent {
+			next.showAgent(w.agent)
+		}
+	}
+	if next.width > 0 && next.height > 0 {
+		detail := next.panels().detail
+		h := detail.h - 2
+		_, lines := next.panelDetail(detail.w - 2)
+		next.detailOffset = min(max(next.detailOffset, 0), max(len(lines)-max(h, 1), 0))
+	}
+	if readyCmd != nil {
+		cmd = tea.Batch(cmd, readyCmd)
+	}
 	return next, cmd
 }
 
 func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 	switch msg := msg.(type) {
+	case agentRestMsg:
+		if msg.id == m.agentSel && m.followAgent() {
+			return m, m.tailCmd()
+		}
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
+	case readinessMsg:
+		if msg.token == m.readinessToken {
+			m.readinessLoading = false
+			m.readinessCancel = nil
+			if msg.err != nil {
+				m.readinessError = msg.err.Error() // details already shown stay, marked as old
+			} else {
+				m.readiness = &msg.data
+				m.readinessError = ""
+				if !msg.data.Incomplete() {
+					m.details[m.readinessFocus] = m.readiness
+					return m, m.saveDetails()
+				}
+			}
+		}
+	case approvalMsg:
+		delete(m.approvalPending, msg.key)
+		if msg.err != nil {
+			m.setStatus("Approval was not confirmed. Check GitHub before retrying: "+msg.err.Error(), true)
+			return m, nil
+		}
+		focused := false
+		if p := m.selectedPR(); p != nil && p.Key() == msg.key {
+			focused = true
+		}
+		matched := false
+		for i := range m.review {
+			p := &m.review[i]
+			if p.Key() == msg.key && p.HeadOID == msg.sha {
+				p.Status = github.StatusReviewed
+				if m.cfg.Demo {
+					m.applyDemoApproval(p)
+				}
+				matched = true
+			}
+		}
+		if m.cfg.Demo {
+			if m.demoApprovals == nil {
+				m.demoApprovals = map[string]string{}
+			}
+			m.demoApprovals[msg.key] = msg.sha
+		}
+		if matched {
+			if pos := m.queuePos(msg.key); pos > 0 {
+				m.queue = append(m.queue[:pos-1:pos-1], m.queue[pos:]...)
+				delete(m.front, msg.key)
+				m.saveQueue("")
+			}
+			if focused {
+				for i, it := range m.items() {
+					if it.pr != nil && it.pr.Key() == msg.key {
+						m.cursor = i
+						break
+					}
+				}
+			}
+		}
+		note := "Approval submitted for " + msg.key + " at " + msg.sha + "; refresh confirms current status"
+		if m.cfg.Demo {
+			note = "Demo approval simulated for " + msg.key
+		}
+		m.approvalNotice, m.approvalNoticeKey, m.approvalNoticeUntil = note, msg.key, time.Now().Add(8*time.Second)
+		m.setStatus(note, false)
+		m.addEvents(Event{At: time.Now(), Kind: EventGood, Text: note, Key: msg.key})
+		m.readinessToken = ""
+		if !m.loading {
+			m.loading = true
+			return m, m.fetchPRs()
+		}
+		return m, nil
 
 	case rateMsg:
 		m.rate = msg.rate
 		m.setStatus(fmt.Sprintf("GitHub rate limit reached: polling resumes at %s", m.rate.ResetAt.Local().Format("15:04")), true)
 
+	case tasksMsg:
+		return m.gotTasks(msg), nil
+	case taskTickMsg:
+		return m, tea.Batch(m.fetchTasks(), m.tick(msg))
+
 	case prsMsg:
 		m.loading = false
 		if msg.err != nil {
+			m.githubErr = msg.err.Error()
 			m.setStatus(msg.err.Error(), true)
 			if strings.Contains(strings.ToLower(msg.err.Error()), "rate limit") {
 				// Learn the reset time over REST so polling waits instead of failing each minute.
@@ -1300,6 +1753,13 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 			}
 			return m, nil
 		}
+		if m.cfg.Demo {
+			m.applyDemoApprovals(&msg.snap)
+		}
+		if m.statusErr && m.status == m.githubErr {
+			m.setStatus("GitHub reconnected", false)
+		}
+		m.githubErr = ""
 		m.rate = msg.snap.Rate
 		var cmds []tea.Cmd
 		if !m.refreshed.IsZero() {
@@ -1317,7 +1777,9 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 			m.login, m.mine, m.review, m.issues = msg.snap.Login, msg.snap.Mine, msg.snap.Review, msg.snap.Issues
 		}
 		m.refreshed = time.Now()
+		m.flowerPulseUntil = time.Now().Add(2 * time.Second)
 		m.pruneModes()
+		m.pruneDetails()
 		m.autoQueue()
 		if m.orderQueue() { // reviews.priority may have changed since the queue was saved
 			m.saveQueue("")
@@ -1344,7 +1806,11 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 				cmds = append(cmds, m.notifyCmd("cutie: agent needs you", a.Label()))
 			}
 		}
+		at, _, highlighted := m.selectedAgent()
 		m.agents = msg.agents
+		if _, _, still := m.selectedAgent(); highlighted && !still {
+			m.selectAgent(at) // its pane closed: the next row takes its place
+		}
 		m.byName = map[string]herdr.Agent{}
 		for _, a := range msg.agents {
 			if a.Name != "" {
@@ -1361,6 +1827,7 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 				m.tail, m.tailFor = nil, ""
 			}
 		}
+		m.dropStarted()
 		cmds = append(cmds, m.tellCopilot()...)
 		cmds = append(cmds, m.runQueue()) // before the return, which copies m
 		return m, tea.Batch(append(cmds, m.tailCmd())...)
@@ -1379,9 +1846,9 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 			m.paused = l.Used >= m.cfg.Guard
 			switch {
 			case m.paused && !was:
-				m.addEvents(Event{time.Now(), EventBad, fmt.Sprintf("watchers paused: 5h window at %.0f%%", l.Used*100)})
+				m.addEvents(Event{At: time.Now(), Kind: EventBad, Text: fmt.Sprintf("watchers paused: 5h window at %.0f%%", l.Used*100)})
 			case was && !m.paused:
-				m.addEvents(Event{time.Now(), EventGood, "watchers resumed"})
+				m.addEvents(Event{At: time.Now(), Kind: EventGood, Text: "watchers resumed"})
 			}
 		}
 		return m, nil
@@ -1392,6 +1859,23 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 			return m, nil
 		}
 		m.stats = &msg.stats
+
+	case gptMsg:
+		m.gptLoaded, m.gptErr = true, ""
+		if msg.err != nil {
+			m.gptErr = msg.err.Error() // the last good answer stays, marked as old
+		} else {
+			m.gpt = msg.accounts
+		}
+	case systemMsg:
+		if msg.err != nil {
+			if !m.sysErr { // polled every few seconds: report a failure once, not each time
+				m.setStatus("system stats: "+msg.err.Error(), true)
+			}
+			m.sys, m.sysErr = nil, true
+			return m, nil
+		}
+		m.sys, m.sysErr = &msg.stats, false
 
 	case ghTickMsg:
 		if m.loading {
@@ -1410,15 +1894,21 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 		m.agentBusy = true
 		return m, tea.Batch(m.fetchAgents(), m.tick(msg))
 	case limitTickMsg:
-		return m, tea.Batch(m.fetchLimits(), m.tick(msg))
+		return m, tea.Batch(m.fetchLimits(), m.fetchGPT(), m.tick(msg))
 	case statsTickMsg:
 		return m, tea.Batch(m.fetchStats(), m.tick(msg))
+	case systemTickMsg:
+		return m, tea.Batch(m.fetchSystem(), m.tick(msg))
+	case flowerTickMsg:
+		m.logoFrame = (m.logoFrame + 1) % 20
+		m.flowerFrame = (m.logoFrame/4)%2 == 1
+		return m, m.tick(msg)
 	case releaseTickMsg:
 		return m, tea.Batch(m.fetchRelease(), m.tick(msg))
 	case releaseMsg:
 		if msg.tag != m.latest && newerRelease(m.cfg.Version, msg.tag) {
 			m.latest = msg.tag
-			m.addEvents(Event{time.Now(), EventGood, fmt.Sprintf("upstream cutie %s is out (this build %s): merge it into the fork: %s; %s %s", msg.tag, m.cfg.Version, mergeHint, addUpstreamWhen, addUpstream)})
+			m.addEvents(Event{At: time.Now(), Kind: EventGood, Text: fmt.Sprintf("upstream cutie %s is out (this build %s): merge it into the fork: %s; %s %s", msg.tag, m.cfg.Version, mergeHint, addUpstreamWhen, addUpstream)})
 		}
 
 	case dispatchMsg:
@@ -1427,8 +1917,19 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 			// Nothing reached the agent: its saved autopilot stays, so the next agent list
 			// tells it again, and the queue has nothing new to settle.
 			m.setStatus(msg.err.Error(), true)
-			m.addEvents(Event{time.Now(), EventBad, msg.err.Error()})
+			m.addEvents(Event{At: time.Now(), Kind: EventBad, Text: msg.err.Error(), Key: msg.key})
 			return m, nil
+		}
+		if m.manualQueue[msg.key] { // started from its row while queued
+			delete(m.manualQueue, msg.key)
+			if msg.err == nil {
+				if pos := m.queuePos(msg.key); pos > 0 {
+					m.queue = append(m.queue[:pos-1:pos-1], m.queue[pos:]...)
+					delete(m.front, msg.key)
+					m.saveQueue("")
+				}
+				m.queueMissing = ""
+			}
 		}
 		m.queueAfter = time.Now().Add(queueSettle)
 		if msg.err != nil {
@@ -1443,12 +1944,49 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 			m.started[msg.started] = time.Now()
 		}
 		m.setStatus(msg.note, false)
-		m.addEvents(Event{time.Now(), EventInfo, msg.note})
+		m.addEvents(Event{At: time.Now(), Kind: EventInfo, Text: msg.note, Key: msg.key})
 		return m, nil
 
 	case tea.MouseMsg:
 		if m.mode != inputNone {
 			return m, nil
+		}
+		if m.approvePrompt != nil {
+			switch {
+			case msg.Button == tea.MouseButtonWheelUp:
+				m.detailOffset = max(0, m.detailOffset-1)
+			case msg.Button == tea.MouseButtonWheelDown:
+				m.detailOffset++
+			case msg.Button == tea.MouseButtonLeft && msg.Action == tea.MouseActionPress:
+				if k, ok := m.footerKeyAt(msg.X, msg.Y); ok {
+					return m.updateKey(keyMessage(k))
+				}
+				if k, ok := m.approvalModalAt(msg.X, msg.Y); ok {
+					return m.updateKey(keyMessage(k))
+				}
+			}
+			return m, nil
+		}
+		if msg.Button == tea.MouseButtonLeft && msg.Action == tea.MouseActionPress && m.approvalAt(msg.X, msg.Y) {
+			return m.requestApproval()
+		}
+		if m.history && msg.Button == tea.MouseButtonLeft && msg.Action == tea.MouseActionPress && m.detailContains(msg.X, msg.Y) {
+			i := m.detailLine(msg.Y)
+			m.historyCursor = i
+			m.openEvent(i)
+			return m, m.tailCmd()
+		}
+		if m.linkMode && msg.Button == tea.MouseButtonLeft && msg.Action == tea.MouseActionPress && m.detailContains(msg.X, msg.Y) {
+			i := m.detailLine(msg.Y)
+			if it := m.selectedItem(); it != nil && it.issue != nil && i >= 0 && i < len(it.issue.Linked) {
+				m.openLinked(it.issue.Linked[i])
+			}
+			return m, m.tailCmd()
+		}
+		if msg.Button == tea.MouseButtonLeft && msg.Action == tea.MouseActionPress {
+			if k, ok := m.actionAt(msg.X, msg.Y); ok {
+				return m.updateKey(keyMessage(k))
+			}
 		}
 		switch {
 		case m.drag != borderNone && msg.Action == tea.MouseActionMotion:
@@ -1458,21 +1996,97 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 			m.drag = borderNone
 			m.save("sizes", m.sizes.Save, "layout saved · = resets it")
 		case msg.Button == tea.MouseButtonWheelUp:
-			m.cursor--
+			if m.detailContains(msg.X, msg.Y) {
+				m.detailOffset = max(0, m.detailOffset-1)
+			} else if m.panels().agents.contains(msg.X, msg.Y) {
+				m.scrollAgents(-1, msg.X, msg.Y)
+			} else {
+				m.cursor--
+			}
 		case msg.Button == tea.MouseButtonWheelDown:
-			m.cursor++
+			if m.detailContains(msg.X, msg.Y) {
+				m.detailOffset++
+			} else if m.panels().agents.contains(msg.X, msg.Y) {
+				m.scrollAgents(1, msg.X, msg.Y)
+			} else {
+				m.cursor++
+			}
+		case msg.Action == tea.MouseActionMotion:
+			m.agentSel = m.hovered(msg.X, msg.Y)
 		case msg.Button == tea.MouseButtonLeft && msg.Action == tea.MouseActionPress:
+			if k, ok := m.footerKeyAt(msg.X, msg.Y); ok {
+				return m.updateKey(keyMessage(k))
+			}
+			if msg.Y == headerH+m.mainH() && (m.confirmClone != "" || m.pendingURL != "") {
+				m.confirmClone, m.pendingURL = "", ""
+				m.setStatus("Cancelled", false)
+				return m, nil
+			}
+			m.pendingURL = ""
+			if row, ok := m.itemAt(msg.X, msg.Y); !ok || row != m.cursor {
+				m.confirmClone = ""
+			}
+			if msg.Y == headerH+m.mainH() && m.connectionWarning() != "" {
+				return m.updateKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("r")})
+			}
+			if msg.Y == headerH+m.mainH() && len(m.queue) > 0 && m.queueMissing == m.queue[0] {
+				if !m.revealWork(m.queueMissing) {
+					m.setStatus("Queued review is no longer available", true)
+				}
+				return m, m.tailCmd()
+			}
+			if msg.Y == headerH+m.mainH() && !m.statusErr && time.Now().Before(m.approvalNoticeUntil) {
+				if !m.revealWork(m.approvalNoticeKey) {
+					m.setStatus("Approved PR is no longer in the list", true)
+				}
+				return m, m.tailCmd()
+			}
+			if msg.Y == headerH+m.mainH() && !m.statusErr && time.Since(m.statusAt) < 6*time.Second && len(m.events) > 0 && m.status == m.events[0].Text {
+				m.openEvent(0)
+				return m, m.tailCmd()
+			}
+			if lp, ok := m.linkedAt(msg.X, msg.Y); ok {
+				m.confirmClone = ""
+				m.openLinked(lp)
+				return m, m.tailCmd()
+			}
 			if b := m.borderAt(msg.X, msg.Y); b != borderNone {
 				m.drag = b
 				m.setStatus("resizing: drag, then release", false)
 				return m, nil
 			}
+			if tab, ok := m.tabAt(msg.X, msg.Y); ok {
+				m.tab, m.cursor, m.offset, m.detailOffset = tab, 0, 0, 0
+				m.linkMode, m.history, m.actions, m.usageView = false, false, false, false
+				return m, m.tailCmd()
+			}
+			if m.covered() {
+				return m, nil
+			}
 			if row, ok := m.itemAt(msg.X, msg.Y); ok {
+				if m.items()[row].header {
+					m.cursor = row
+					return m.activate()
+				}
 				if row == m.cursor {
 					return m.activate() // click a selected row = Enter
 				}
 				m.cursor = row
+				m.detailOffset = 0
 				return m, m.tailCmd()
+			}
+			if key, ok := m.queueAt(msg.X, msg.Y); ok {
+				if !m.revealWork(key) {
+					m.setStatus("Queued review is no longer available", true)
+				}
+				return m, m.tailCmd()
+			}
+			if a, ok := m.agentAt(msg.X, msg.Y); ok {
+				if agentID(a) == m.agentSel {
+					return m.jumpTo(a), nil // click a highlighted row = Enter
+				}
+				m.agentSel = agentID(a) // the terminal sent no hover, or the rows moved
+				return m, nil
 			}
 		}
 
@@ -1486,6 +2100,9 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 }
 
 func (m model) updateInput(msg tea.KeyMsg) (model, tea.Cmd) {
+	if m.mode == inputRepo {
+		return m.updatePicker(msg)
+	}
 	switch msg.String() {
 	case "esc":
 		if m.mode == inputFilter {
@@ -1517,42 +2134,117 @@ func (m model) updateInput(msg tea.KeyMsg) (model, tea.Cmd) {
 	return m, cmd
 }
 
-// closeAgent closes the pane of the selected row's agent. The first `x` asks for
-// confirmation (it ends the agent's session); a second `x` on the same row closes it.
+// closeAgent closes the pane of the selected row's agent, after a second `x`.
 func (m model) closeAgent() (model, tea.Cmd) {
 	w, ok := m.selectedWork()
 	if !ok {
 		return m, nil
 	}
-	name := w.agent
-	a, live := m.byName[name]
+	a, live := m.byName[w.agent]
 	if !live {
-		m.confirmClose = ""
-		m.setStatus(fmt.Sprintf("#%d has no agent pane to close", w.number), true)
+		m.confirmClose = herdr.Agent{}
+		m.setStatus(w.label+" has no agent pane to close", true)
 		return m, nil
 	}
-	if m.confirmClose != name {
-		m.confirmClose = name
-		warning := ""
-		if a.Status == "working" || a.Status == "blocked" {
-			warning = " It is " + a.Status + "!"
-		}
-		m.setStatus(fmt.Sprintf("Close %s's pane (%s)?%s Press x again to close, any other key to keep it.", name, a.PaneID, warning), true)
-		return m, nil
-	}
-	m.confirmClose = ""
-	m.setStatus("closing "+name+"…", false)
-	key, pane, be := w.key, a.PaneID, m.be
-	return m, func() tea.Msg {
-		return dispatchMsg{key: key, note: "closed " + name + "'s pane", err: be.Close(pane)}
-	}
+	return m.closePane(w.key, a)
 }
 
 func (m model) updateKey(msg tea.KeyMsg) (model, tea.Cmd) {
-	if msg.String() != "x" && m.confirmClose != "" {
-		m.setStatus("kept "+m.confirmClose+"'s pane", false) // any other key cancels a pending close
-		m.confirmClose = ""
+	if m.approvePrompt != nil {
+		switch msg.String() {
+		case "V":
+			return m.confirmApproval()
+		case "q", "ctrl+c":
+			m.approvePrompt = nil
+			return m, tea.Quit
+		default:
+			m.approvePrompt = nil
+			m.detailOffset = 0
+			m.setStatus("Approval cancelled", false)
+			return m, nil
+		}
 	}
+	if msg.String() != "o" {
+		m.pendingURL = ""
+	}
+	if m.linkMode {
+		it := m.selectedItem()
+		if it == nil || it.issue == nil {
+			m.linkMode = false
+			return m, nil
+		}
+		switch msg.String() {
+		case "q", "ctrl+c":
+			return m, tea.Quit
+		case "esc", "L":
+			m.linkMode = false
+			m.detailOffset = 0
+		case "up", "k":
+			m.linkCursor = max(0, m.linkCursor-1)
+		case "down", "j":
+			m.linkCursor = min(len(it.issue.Linked)-1, m.linkCursor+1)
+		case "enter":
+			if m.linkCursor >= 0 && m.linkCursor < len(it.issue.Linked) {
+				m.openLinked(it.issue.Linked[m.linkCursor])
+			}
+		case "o":
+			if m.pendingURL != "" {
+				if err := m.be.Open(m.pendingURL); err != nil {
+					m.setStatus(err.Error(), true)
+				}
+				m.pendingURL = ""
+			}
+		}
+		if !m.linkMode {
+			return m, m.tailCmd()
+		}
+		height := m.panels().detail.h - 2
+		if m.linkCursor < m.detailOffset {
+			m.detailOffset = m.linkCursor
+		}
+		if m.linkCursor >= m.detailOffset+height {
+			m.detailOffset = m.linkCursor - height + 1
+		}
+		return m, nil
+	}
+	if m.history {
+		switch msg.String() {
+		case "q", "ctrl+c":
+			return m, tea.Quit
+		case "esc", "H":
+			m.history = false
+			m.detailOffset = 0
+		case "up", "k":
+			m.historyCursor = max(0, m.historyCursor-1)
+		case "down", "j":
+			m.historyCursor = min(max(len(m.events)-1, 0), m.historyCursor+1)
+		case "enter":
+			m.openEvent(m.historyCursor)
+		}
+		if !m.history {
+			return m, m.tailCmd()
+		}
+		height := m.panels().detail.h - 2
+		if m.historyCursor < m.detailOffset {
+			m.detailOffset = m.historyCursor
+		}
+		if m.historyCursor >= m.detailOffset+height {
+			m.detailOffset = m.historyCursor - height + 1
+		}
+		return m, nil
+	}
+	if msg.String() != "enter" {
+		m.confirmClone = ""
+	}
+	if msg.String() != "x" && agentID(m.confirmClose) != "" {
+		m.setStatus("kept "+m.confirmClose.Label()+"'s pane", false) // any other key cancels a pending close
+		m.confirmClose = herdr.Agent{}
+	}
+	next, cmd, ok := m.agentKey(msg.String())
+	if ok {
+		return next, cmd
+	}
+	m = next
 	moved := true
 	switch msg.String() {
 	case "q", "ctrl+c":
@@ -1572,26 +2264,59 @@ func (m model) updateKey(msg tea.KeyMsg) (model, tea.Cmd) {
 	case "end":
 		m.cursor = len(m.items()) - 1
 	case "tab":
-		m.tab, m.cursor = (m.tab+1)%tabCount, 0
+		m.tab, m.cursor = m.nextTab(true), 0
 	case "shift+tab":
-		m.tab, m.cursor = (m.tab+tabCount-1)%tabCount, 0
-	case "1":
-		m.tab, m.cursor = tabMine, 0
-	case "2":
-		m.tab, m.cursor = tabReview, 0
-	case "3":
-		m.tab, m.cursor = tabIssues, 0
+		m.tab, m.cursor = m.nextTab(false), 0
+	case "1", "2", "3", "4", "5": // the nth tab shown
+		tabs := m.tabs()
+		n := int(msg.String()[0] - '1')
+		if n >= len(tabs) {
+			return m, nil
+		}
+		m.tab, m.cursor = tabs[n], 0
 	default:
 		moved = false
 	}
 	if moved {
+		m.detailOffset = 0
 		m.cursor = max(min(m.cursor, len(m.items())-1), 0)
 		return m, m.tailCmd() // refresh the preview for the new selection
 	}
 
 	switch msg.String() {
+	case "V":
+		return m.requestApproval()
 	case "enter":
 		return m.activate()
+	case "H":
+		m.history, m.actions, m.help, m.usageView, m.detailOffset, m.historyCursor = true, false, false, false, 0, 0
+	case "A":
+		m.actions, m.history, m.help, m.usageView, m.detailOffset = !m.actions, false, false, false, 0
+	case "L":
+		if it := m.selectedItem(); it != nil && it.issue != nil && len(it.issue.Linked) > 0 {
+			m.linkMode, m.linkCursor, m.detailOffset, m.history, m.actions, m.usageView = true, 0, 0, false, false, false
+		}
+	case "U":
+		m.usageView, m.history, m.actions, m.help, m.linkMode, m.detailOffset = !m.usageView, false, false, false, false, 0
+	case "D":
+		m.narrowDetail = !m.narrowDetail
+		m.detailOffset = 0
+	case "[":
+		m.detailOffset = max(0, m.detailOffset-1)
+	case "]":
+		m.detailOffset++
+	case "<", ">":
+		if p := m.selectedPR(); p != nil {
+			i := m.queuePos(p.Key()) - 1
+			j := i - 1
+			if msg.String() == ">" {
+				j = i + 1
+			}
+			if i >= 0 && j >= 0 && j < len(m.queue) {
+				m.queue[i], m.queue[j] = m.queue[j], m.queue[i]
+				m.saveQueue("Review queue reordered")
+			}
+		}
 	case " ":
 		if it := m.selectedItem(); it != nil {
 			k := m.collapseKey(it.repo)
@@ -1610,9 +2335,14 @@ func (m model) updateKey(msg tea.KeyMsg) (model, tea.Cmd) {
 		return m.toggleMode()
 	case "a":
 		m = m.toggleQueue()
-	case "A":
-		m = m.queueFirst()
 	case "o":
+		if m.pendingURL != "" {
+			if err := m.be.Open(m.pendingURL); err != nil {
+				m.setStatus(err.Error(), true)
+			}
+			m.pendingURL = ""
+			return m, nil
+		}
 		if w, ok := m.selectedWork(); ok {
 			if err := m.be.Open(w.url); err != nil {
 				m.setStatus(err.Error(), true)
@@ -1623,6 +2353,10 @@ func (m model) updateKey(msg tea.KeyMsg) (model, tea.Cmd) {
 		m.setStatus("sort: "+m.sort.String(), false)
 	case "g":
 		m.grouped = !m.grouped
+		m.cursor = 0
+	case "u":
+		m.byUser = !m.byUser
+		m.grouped = true
 		m.cursor = 0
 	case "b":
 		m.hideBots = !m.hideBots
@@ -1641,7 +2375,7 @@ func (m model) updateKey(msg tea.KeyMsg) (model, tea.Cmd) {
 			return m, nil
 		}
 		if _, live := m.byName[w.agent]; !live {
-			m.setStatus(fmt.Sprintf("#%d has no agent to prompt", w.number), true)
+			m.setStatus(w.label+" has no agent to prompt", true)
 			return m, nil
 		}
 		m.mode = inputPrompt
@@ -1652,8 +2386,10 @@ func (m model) updateKey(msg tea.KeyMsg) (model, tea.Cmd) {
 		m.save("sizes", m.sizes.Save, "layout reset")
 	case "?":
 		m.help = !m.help
+		m.usageView, m.actions, m.history, m.linkMode, m.detailOffset = false, false, false, false, 0
 	case "esc":
 		m.help = false
+		m.actions, m.history, m.narrowDetail, m.usageView, m.detailOffset = false, false, false, false, 0
 		if m.filter != "" {
 			m.filter = ""
 			m.cursor = 0
@@ -1664,15 +2400,16 @@ func (m model) updateKey(msg tea.KeyMsg) (model, tea.Cmd) {
 		m.watchedAt = time.Time{}
 		m.setStatus("force refresh: watchers run when GitHub answers", false)
 		if m.loading {
-			return m, nil // the fetch in flight will run them
+			return m, m.fetchTasks() // the fetch in flight will run them
 		}
 		m.loading = true
-		return m, tea.Batch(m.fetchPRs(), m.fetchLimits(), m.fetchStats())
+		return m, tea.Batch(m.fetchPRs(), m.fetchLimits(), m.fetchStats(), m.fetchTasks())
 	case "r":
 		if !m.loading {
 			m.loading = true
-			return m, tea.Batch(m.fetchPRs(), m.fetchLimits(), m.fetchStats())
+			return m, tea.Batch(m.fetchPRs(), m.fetchLimits(), m.fetchStats(), m.fetchTasks())
 		}
+		return m, m.fetchTasks()
 	}
 	return m, nil
 }
@@ -1682,6 +2419,6 @@ var newProgram = tea.NewProgram
 
 // Run shows the dashboard until the user quits.
 func Run(cfg config.Config, ps agents.Prompts, w state.Watches, q state.Queue, f state.QueueFront, md state.Modes, s state.Sizes, seen state.SeenReviews) error {
-	_, err := newProgram(newModel(cfg, ps, w, q, f, md, s, seen), tea.WithAltScreen(), tea.WithMouseCellMotion()).Run()
+	_, err := newProgram(newModel(cfg, ps, w, q, f, md, s, seen), tea.WithAltScreen(), tea.WithMouseAllMotion(), tea.WithFilter(dropIdleMotion)).Run()
 	return err
 }

@@ -6,7 +6,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/rohansharmasitoula/cutie/internal/clone"
 	"github.com/rohansharmasitoula/cutie/internal/github"
+	"github.com/rohansharmasitoula/cutie/internal/tracker"
 )
 
 func TestIsReview(t *testing.T) {
@@ -17,17 +19,19 @@ func TestIsReview(t *testing.T) {
 	}
 }
 
-// IsOwn tells cutie's fix, review and issue agents from agents you named yourself; the
-// agents.max_running cap counts only these.
+// IsOwn tells cutie's fix, review, issue, task and clone agents from agents you named
+// yourself; the agents.max_running cap counts only these.
 func TestIsOwn(t *testing.T) {
 	rev := pr
 	rev.Mine = false
-	for _, n := range []string{Name(pr), Name(rev), IssueName(github.Issue{Repo: "acme/api", Number: 3})} {
+	for _, n := range []string{Name(pr), Name(rev), IssueName(github.Issue{Repo: "acme/api", Number: 3}),
+		TaskName(tracker.Task{Source: tracker.ClickUp, Ref: "CU-86abc"}), TaskName(tracker.Task{Source: tracker.Linear, Ref: "ENG-1"}),
+		clone.AgentName("api")} {
 		if !IsOwn(n) {
 			t.Errorf("%q is cutie's", n)
 		}
 	}
-	for _, n := range []string{"", "fix", "fixer", "review-notes", "issue-7", "cu-acme_api-1", "my-fix-acme_api-1"} {
+	for _, n := range []string{"", "fix", "fixer", "review-notes", "issue-7", "cue", "linter", "clone-api", "my-fix-acme_api-1"} {
 		if IsOwn(n) {
 			t.Errorf("%q is not cutie's", n)
 		}

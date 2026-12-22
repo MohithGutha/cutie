@@ -271,8 +271,9 @@ func PromptAgent(name, prompt string) error {
 	return herdr(nil, "agent", "prompt", name, prompt)
 }
 
-func FocusAgent(name string) error {
-	return herdr(nil, "agent", "focus", name)
+// FocusAgent switches herdr to an agent's pane; target is its name or its pane ID.
+func FocusAgent(target string) error {
+	return herdr(nil, "agent", "focus", target)
 }
 
 // ClosePane closes a herdr pane, ending whatever runs in it.

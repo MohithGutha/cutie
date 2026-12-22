@@ -47,7 +47,7 @@ func TestFetchListsDedupesAndCaches(t *testing.T) {
 		testutil.Rule{Match: "viewer { login }", Stdout: listJSON(node("A", t1)+",{}", node("B", t1), node("B", t1)+","+node("C", t1))},
 		testutil.Rule{Match: "nodes(ids:", Stdout: allDetail},
 	)
-	f := NewFetcher("")
+	f := NewFetcher("", "")
 
 	s, err := f.Fetch()
 	if err != nil {
@@ -121,7 +121,7 @@ func TestFetchRefetchesWhileCIRuns(t *testing.T) {
 		testutil.Rule{Match: "viewer { login }", Stdout: listJSON(node("A", t1), "", "")},
 		testutil.Rule{Match: "nodes(ids:", Stdout: detailJSON(detailNode("A", 1, t1, "PENDING"))},
 	)
-	f := NewFetcher("")
+	f := NewFetcher("", "")
 	for range 3 {
 		if _, err := f.Fetch(); err != nil {
 			t.Fatal(err)
@@ -142,7 +142,7 @@ func TestFetchBatchesDetails(t *testing.T) {
 		testutil.Rule{Match: "viewer { login }", Stdout: listJSON(strings.Join(nodes, ","), "", "")},
 		testutil.Rule{Match: "nodes(ids:", Stdout: detailJSON()},
 	)
-	if _, err := NewFetcher("").Fetch(); err != nil {
+	if _, err := NewFetcher("", "").Fetch(); err != nil {
 		t.Fatal(err)
 	}
 	calls := gh.CallsWith("nodes(ids:")
@@ -154,7 +154,7 @@ func TestFetchBatchesDetails(t *testing.T) {
 func TestFetchSurfacesGraphQLErrors(t *testing.T) {
 	bin := testutil.BinDir(t)
 	testutil.NewFake(t, bin, "gh", testutil.Rule{Match: "viewer { login }", Stdout: `{"errors":[{"message":"Bad credentials"}]}`, Exit: 1})
-	if _, err := NewFetcher("").Fetch(); err == nil || err.Error() != "GitHub: Bad credentials" {
+	if _, err := NewFetcher("", "").Fetch(); err == nil || err.Error() != "GitHub: Bad credentials" {
 		t.Fatalf("err = %v", err)
 	}
 }
@@ -183,7 +183,7 @@ func TestSearchesAndScope(t *testing.T) {
 
 	gh := testutil.NewFake(t, testutil.BinDir(t), "gh",
 		testutil.Rule{Match: "viewer { login }", Stdout: listJSON("", "", "")})
-	if _, err := NewFetcher("user:acme").Fetch(); err != nil {
+	if _, err := NewFetcher("", "user:acme").Fetch(); err != nil {
 		t.Fatal(err)
 	}
 	call := strings.Join(gh.Calls()[0], "|")

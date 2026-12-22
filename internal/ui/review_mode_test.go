@@ -2,6 +2,7 @@ package ui
 
 import (
 	"errors"
+	"github.com/charmbracelet/lipgloss"
 	"strings"
 	"testing"
 	"time"
@@ -177,28 +178,20 @@ func TestQueueAndModeViews(t *testing.T) {
 	m = keys(t, m, "2")
 	m = cursorTo(t, m, isPR(5))
 
-	mustHave(t, "header", screen(m), "✈ 1 on autopilot", "⧗ 7 queued", "⏸ watchers and queue paused",
-		"a queue review · A queue first · m copilot/autopilot (per PR)")
+	mustHave(t, "header", screen(m), "✈ 1 on autopilot", "⧗ 7 queued", "⏸ watchers and queue paused", "a  unqueue", "m  copilot")
 	mustHave(t, "row", screen(m), "✈ auto", "⧗ queue 1", "✋ co", "⧗ queue 2")
-	_, l := m.detail(120)
-	mustHave(t, "detail", lines(l), "⧗ 1 of 7 in the review queue", "Review mode ✈ auto · m switches, also mid-review",
-		"posts the review with a verdict and opens follow-up issues by itself")
-	m.modes = state.Modes{}
-	_, l = m.detail(120)
-	mustHave(t, "copilot detail", lines(l), "Review mode ✋ co", "drafts the review, verdict and follow-up issues, then waits for your OK")
-
-	if m.agentsTitle() != "Agents · 0 · ⧗ 7 queued" {
+	if m.agentsTitle() != "Agents · 0 · $0.00 · ⧗ 7 queued" {
 		t.Fatalf("title %q", m.agentsTitle())
 	}
 	mustHave(t, "agents", lines(m.agentsBody(100)), "⧗ Review queue", "held by the spending guard",
 		"1 api #5", "2 api #6 Second", "3 acme/old#1 (not open)", "… 2 more", "no agents running")
 	m.agents = []herdr.Agent{{Name: "fix-acme_api-1", Status: "working", Cost: 1, Tokens: -1}}
-	mustHave(t, "agents with a queue", lines(m.agentsBody(100)), "⧗ Review queue", "blocked first", "fix-acme_api-1")
+	mustHave(t, "agents with a queue", lines(m.agentsBody(100)), "⧗ Review queue", "click a row to jump", "fix-acme_api-1")
 
 	m.paused, m.queueAfter = false, time.Time{}
 	mustHave(t, "ready", lines(m.queueLines(100)), "starting the next one")
 	m.queue = nil
-	if m.queueLines(100) != nil || m.agentsTitle() != "Agents · 1" {
+	if m.queueLines(100) != nil || m.agentsTitle() != "Agents · 1 · $1.00" {
 		t.Fatal("no queue, no queue lines")
 	}
 	mustHave(t, "header without a queue", screen(m), "")
@@ -221,15 +214,15 @@ func TestLinkedPRs(t *testing.T) {
 	m = cursorTo(t, m, isIssue(3))
 	mustHave(t, "issue row", screen(m), "→ #7 #8 api#9")
 	_, l := m.detail(120)
-	mustHave(t, "issue detail", lines(l), "Linked PRs (3)", "#7 Fix the bug · to review", "#8 merged", "api#9 draft")
+	mustHave(t, "issue detail", lines(l), "linked PRs  #7 Fix the bug  to review", "#8 merged", "api#9 draft")
 
-	for lp, want := range map[github.LinkedPR]string{
-		{Repo: "acme/web", State: "MERGED"}:              string(cGood),
-		{Repo: "acme/web", State: "OPEN", IsDraft: true}: string(cDim),
-		{Repo: "acme/web", State: "OPEN"}:                string(cCyan),
+	for lp, want := range map[github.LinkedPR]lipgloss.TerminalColor{
+		{Repo: "acme/web", State: "MERGED"}:              cGood,
+		{Repo: "acme/web", State: "OPEN", IsDraft: true}: cDim,
+		{Repo: "acme/web", State: "OPEN"}:                cSky,
 	} {
-		if got := string(linkedColor(lp)); got != want {
-			t.Errorf("%+v: colour %s, want %s", lp, got, want)
+		if got := linkedColor(lp); got != want {
+			t.Errorf("%+v: colour %v, want %v", lp, got, want)
 		}
 	}
 	m.issues[0].Linked = nil

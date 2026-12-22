@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -118,6 +119,23 @@ func TestDemoBackendPretends(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if r, err := be.Readiness(context.Background(), "acme/api", 1); err != nil || r.Title != "" {
+		t.Fatalf("demo readiness %+v %v", r, err)
+	}
+}
+
+// The PR detail's readiness comes from gh, through the backend, so tests can keep it away
+// from GitHub.
+func TestLiveBackendFetchesReadinessWithGh(t *testing.T) {
+	testutil.Isolate(t)
+	gh := testutil.NewFake(t, testutil.BinDir(t), "gh", testutil.Rule{Match: "graphql", Stderr: "HTTP 401: Bad credentials", Exit: 1})
+	be := newBackend(config.Config{Folders: folders(t.TempDir()), Spend: config.SpendNone})
+	if r, err := be.Readiness(context.Background(), "acme/api", 5); err != nil || r.Repo != "acme/api" || r.Number != 5 || !r.Incomplete() {
+		t.Fatalf("readiness %+v, %v", r, err) // each failed part is marked in the answer
+	}
+	if len(gh.CallsWith("graphql")) == 0 {
+		t.Fatalf("calls %q", gh.Calls())
+	}
 }
 
 func TestLiveBackendSearchesWithTheConfiguredScope(t *testing.T) {
@@ -180,5 +198,16 @@ func TestLiveBackendLooksUpCutiesLatestRelease(t *testing.T) {
 	}
 	if len(gh.CallsWith("repos/"+cutieRepo+"/releases/latest")) != 1 {
 		t.Fatalf("calls %q", gh.Calls())
+	}
+}
+
+// The PR detail asks the backend for a PR's readiness, so tests stay off GitHub.
+func TestThePRDetailAsksTheBackendForReadiness(t *testing.T) {
+	m, _ := fixture(t)
+	m = cursorTo(t, keys(t, m, "2"), isPR(5))
+	m.readinessToken = "" // ask again, and wait for the answer this time
+	m = feed(t, m, m.syncReadiness()())
+	if m.readinessError != "no GitHub in tests" {
+		t.Fatalf("readiness error %q", m.readinessError)
 	}
 }

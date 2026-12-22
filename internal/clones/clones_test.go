@@ -1,6 +1,7 @@
 package clones
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -122,6 +123,23 @@ func TestANameMatchNeedsAFolderWithoutRemotes(t *testing.T) {
 	bare := clone(t, filepath.Join(root, "tool"))
 	if d, _ := find(t, dirs(root), "acme/tool"); d != bare {
 		t.Fatalf("a clone without remotes is matched by name: %q", d)
+	}
+}
+
+// A task's repo is a folder name: the first clone of that name, whatever its remotes; a
+// plain folder of that name is not a clone.
+func TestAFolderNameFindsTheFirstCloneOfThatName(t *testing.T) {
+	first, second := t.TempDir(), t.TempDir()
+	if err := os.MkdirAll(filepath.Join(first, "api"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	nested := clone(t, filepath.Join(first, "acme", "api"), "https://github.com/acme/api")
+	clone(t, filepath.Join(second, "api"))
+	if d, f := find(t, dirs(first, second), "api"); d != nested || f.Path != first {
+		t.Fatalf("got %q in %q", d, f.Path)
+	}
+	if _, _, err := Find(dirs(first, second), "web"); err == nil {
+		t.Fatal("no folder of that name, no clone")
 	}
 }
 
@@ -338,5 +356,95 @@ func TestSymlinkedClonesAndOrgFoldersAreFound(t *testing.T) {
 	}
 	if got := subdirs(root); len(got) != 2 {
 		t.Fatalf("a dangling or hidden link is not a folder to search: %q", got)
+	}
+}
+
+// gitConfigAt makes dir a clone whose .git/config is cfg.
+func gitConfigAt(t *testing.T, dir, cfg string) string {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Join(dir, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".git", "config"), []byte(cfg), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func listed(t *testing.T, folders ...string) map[string]string {
+	t.Helper()
+	got := map[string]string{}
+	for _, c := range List(dirs(folders...)) {
+		got[filepath.Base(c.Dir)] = c.Repo
+	}
+	return got
+}
+
+// A clone alone in its folder is named by its best remote, as its URL spells it: the
+// one gh repo set-default marked, then upstream, github, origin, then the first.
+func TestListNamesAClonesByItsBestRemote(t *testing.T) {
+	for want, cfg := range map[string]string{
+		"Acme/API": "[remote \"origin\"]\n\turl = git@github.com:Acme/API.git\n",
+		"me/api":   "[remote \"mine\"]\n\turl = https://github.com/me/api\n[remote \"other\"]\n\turl = https://github.com/you/api\n",
+		"acme/api": "[remote \"origin\"]\n\turl = https://github.com/me/api\n[remote \"UPSTREAM\"]\n\turl = https://github.com/acme/api\n[remote \"github\"]\n\turl = https://github.com/gh/api\n",
+		"gh/api":   "[remote \"origin\"]\n\turl = https://github.com/me/api\n[remote \"github\"]\n\turl = https://github.com/gh/api\n[remote \"x\"]\n\turl = https://github.com/x/api\n",
+		"me/fork":  "[remote \"x\"]\n\turl = https://github.com/x/fork\n[remote \"origin\"]\n\turl = https://github.com/me/fork\n",
+		"me/pick":  "[remote \"upstream\"]\n\turl = https://github.com/acme/pick\n[remote \"origin\"]\n\tgh-resolved = base\n\turl = https://github.com/me/pick\n",
+		"loose":    "[remote \"origin\"]\n\turl = /local/path\n",
+	} {
+		root := t.TempDir()
+		name := want[strings.Index(want, "/")+1:]
+		gitConfigAt(t, filepath.Join(root, strings.ToLower(name)), cfg)
+		if got := listed(t, root)[strings.ToLower(name)]; got != want {
+			t.Errorf("named %q, want %q, for:\n%s", got, want, cfg)
+		}
+	}
+}
+
+// A remote names a clone only when it leads Find back to that clone, so a clone is never
+// named after another clone's repo: its folder name stands in, or nothing when that too
+// leads elsewhere. Every clone is listed once, plain folders not at all.
+func TestListNamesEachCloneByWhatOpensIt(t *testing.T) {
+	root, later := t.TempDir(), t.TempDir()
+	clone(t, filepath.Join(root, "lib"), "https://github.com/acme/lib")
+	gitConfigAt(t, filepath.Join(root, "lib-extras"), // a fork of lib kept beside it
+		"[remote \"origin\"]\n\turl = https://github.com/acme/lib-extras\n[remote \"upstream\"]\n\turl = https://github.com/acme/lib\n")
+	worktree(t, filepath.Join(root, "lib"), filepath.Join(root, "lib-task"))
+	clone(t, filepath.Join(root, "copy"), "https://github.com/acme/lib") // a second clone of lib
+	gitConfigAt(t, filepath.Join(root, "scratch"), "")                   // no remotes
+	if err := os.MkdirAll(filepath.Join(root, "notes"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	clone(t, filepath.Join(later, "lib"), "https://github.com/acme/lib") // lib again, later on
+	want := map[string]string{"lib": "acme/lib", "lib-extras": "acme/lib-extras", "lib-task": "lib-task", "copy": "copy", "scratch": "scratch"}
+	all := List(dirs(root, later, root)) // a folder listed twice is searched once
+	got := map[string]string{}
+	for _, c := range all {
+		if c.Dir == filepath.Join(later, "lib") {
+			if c.Repo != "" {
+				t.Errorf("the later lib is reached by %q, but Find opens the first", c.Repo)
+			}
+			continue
+		}
+		got[filepath.Base(c.Dir)] = c.Repo
+	}
+	if len(all) != 6 || !maps.Equal(got, want) {
+		t.Fatalf("listed %d: %v, want %v", len(all), got, want)
+	}
+	for name, repo := range want { // each name opens its own clone
+		if dir, _ := find(t, dirs(root, later), repo); filepath.Base(dir) != name || filepath.Dir(dir) != root {
+			t.Errorf("Find(%q) = %q, want %s", repo, dir, name)
+		}
+	}
+}
+
+// GitHub names ignore case, so a remote written Acme/API is a clone of acme/api.
+func TestARemoteMatchIgnoresCase(t *testing.T) {
+	root := t.TempDir()
+	want := clone(t, filepath.Join(root, "x"), "https://github.com/Acme/API.git")
+	for _, repo := range []string{"acme/api", "ACME/Api"} {
+		if got, _ := find(t, dirs(root), repo); got != want {
+			t.Errorf("Find(%q) = %q, want %q", repo, got, want)
+		}
 	}
 }

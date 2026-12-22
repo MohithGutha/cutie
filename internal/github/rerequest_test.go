@@ -25,7 +25,7 @@ func TestReRequestedReview(t *testing.T) {
 func TestFeedbackFromApprovedOrReRequestedReviewers(t *testing.T) {
 	late := `"2026-11-01T12:00:00Z"` // after the last push at 10:00
 	js := `{` + head + `,
-		"reviewRequests":{"nodes":[{"requestedReviewer":{"login":"rq"}},{"requestedReviewer":{"name":"team"}}]},
+		"reviewRequests":{"nodes":[{"requestedReviewer":{"__typename":"User","login":"rq"}},{"requestedReviewer":{"__typename":"Team","name":"team"}}]},
 		"reviews":{"nodes":[
 			{"state":"CHANGES_REQUESTED","submittedAt":` + late + `,"author":{"login":"ok","__typename":"User"}},
 			{"state":"APPROVED","submittedAt":` + late + `,"author":{"login":"ok","__typename":"User"}},

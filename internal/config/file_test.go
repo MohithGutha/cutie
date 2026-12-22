@@ -60,7 +60,7 @@ dir = "~/my-prompts"
 		t.Fatal(err)
 	}
 	want := Config{Folders: []Folder{{Path: filepath.Join(home, "Development"), StartIn: StartInClone}}, Interval: 30 * time.Second, Guard: 0.70, WatchGap: 10 * time.Minute,
-		AgentKind: "claude", PromptsDir: filepath.Join(home, "my-prompts"), File: path, Limits: LimitsOmp, Spend: SpendOmp, MaxAgents: 4, UpdateCheck: true}
+		AgentKind: "claude", PromptsDir: filepath.Join(home, "my-prompts"), File: path, Limits: LimitsOmp, Spend: SpendOmp, MaxAgents: 4, UpdateCheck: true, Issues: true, RepoMap: map[string]string{}}
 	if !reflect.DeepEqual(c, want) {
 		t.Fatalf("got  %+v\nwant %+v", c, want)
 	}

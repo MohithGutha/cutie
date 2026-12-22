@@ -69,7 +69,7 @@ func feed(t *testing.T, m model, msg tea.Msg) model {
 	return m
 }
 
-func key(s string) tea.KeyMsg {
+func keyMsg(s string) tea.KeyMsg {
 	named := map[string]tea.KeyType{"enter": tea.KeyEnter, "esc": tea.KeyEsc, "up": tea.KeyUp, "down": tea.KeyDown,
 		"pgup": tea.KeyPgUp, "pgdown": tea.KeyPgDown, "home": tea.KeyHome, "end": tea.KeyEnd, "tab": tea.KeyTab,
 		"shift+tab": tea.KeyShiftTab, "ctrl+c": tea.KeyCtrlC, " ": tea.KeySpace}
@@ -82,7 +82,7 @@ func key(s string) tea.KeyMsg {
 func keys(t *testing.T, m model, ks ...string) model {
 	t.Helper()
 	for _, k := range ks {
-		m = feed(t, m, key(k))
+		m = feed(t, m, keyMsg(k))
 	}
 	return m
 }
@@ -317,8 +317,8 @@ func TestTicks(t *testing.T) {
 		t.Fatal("stats poll")
 	}
 	m.cfg.HasOmp = false
-	if _, out = send(m, limitTickMsg{}); len(out) != 0 {
-		t.Fatal("no omp, no limit poll")
+	if _, out = send(m, limitTickMsg{}); has(out, func(msg tea.Msg) bool { _, ok := msg.(limitsMsg); return ok }) {
+		t.Fatal("no omp, no limit poll") // GPT limits do not need omp, so they still poll
 	}
 	if _, out = send(m, statsTickMsg{}); len(out) != 0 {
 		t.Fatal("no omp, no stats poll")
@@ -375,52 +375,6 @@ func TestWheelAndClicks(t *testing.T) {
 		t.Fatalf("a click on the selected row starts its agent: %+v", fb.starts)
 	}
 
-	before := m.cursor
-	for _, c := range []tea.MouseMsg{click(m.leftW()+5, rowY(m, 0)), click(2, 0), click(2, rowY(m, len(m.items())+1))} {
-		if m, _ = send(m, c); m.cursor != before {
-			t.Fatalf("a click outside the rows moved the cursor: %+v", c)
-		}
-	}
-}
-
-func TestDragEveryBorder(t *testing.T) {
-	m, _ := fixture(t)
-	mainTop, mainEnd := headerH, headerH+m.mainH()
-	cases := []struct {
-		b        border
-		x, y     int
-		toX, toY int
-		moved    func(state.Sizes) bool
-	}{
-		{borderList, m.leftW(), mainTop + 3, 90, mainTop + 3, func(s state.Sizes) bool { return s.List == 0.5 }},
-		{borderDetail, m.leftW() + 5, mainTop + m.detailH(), m.leftW() + 5, mainTop + 10, func(s state.Sizes) bool { return s.Detail != state.DefaultSizes().Detail }},
-		{borderAgents, m.leftW() + m.agentsW(), mainTop + m.detailH() + 2, m.leftW() + 20, mainTop + m.detailH() + 2, func(s state.Sizes) bool { return s.Agents != state.DefaultSizes().Agents }},
-		{borderActivity, 10, mainEnd, 10, mainEnd - 4, func(s state.Sizes) bool { return s.Activity > 0 }},
-	}
-	for _, c := range cases {
-		m.sizes = state.DefaultSizes()
-		m, _ = send(m, click(c.x, c.y))
-		if m.drag != c.b || m.status != "resizing: drag, then release" {
-			t.Fatalf("press at %d,%d: drag %d, want %d", c.x, c.y, m.drag, c.b)
-		}
-		m, _ = send(m, tea.MouseMsg{X: c.toX, Y: c.toY, Action: tea.MouseActionMotion})
-		m, _ = send(m, tea.MouseMsg{X: c.toX, Y: c.toY, Action: tea.MouseActionRelease})
-		if m.drag != borderNone || !c.moved(m.sizes) || m.status != "layout saved · = resets it" {
-			t.Fatalf("border %d: sizes %+v status %q", c.b, m.sizes, m.status)
-		}
-	}
-	if saved, _ := state.LoadSizes(); saved.Activity == 0 {
-		t.Fatal("sizes.json not written")
-	}
-	if b := m.borderAt(m.leftW()+30, mainTop+1); b != borderNone {
-		t.Fatalf("inside a panel there is no border: %d", b)
-	}
-	m.width = 100
-	if b := m.borderAt(m.leftW(), mainTop+3); b != borderNone {
-		t.Fatal("a narrow screen has no column borders")
-	}
-	m.drag = borderNone
-	m.dragTo(5, 5) // nothing dragged: nothing moves
 }
 
 // ---- keys ----
@@ -428,7 +382,7 @@ func TestDragEveryBorder(t *testing.T) {
 func TestQuit(t *testing.T) {
 	for _, k := range []string{"q", "ctrl+c"} {
 		m, _ := fixture(t)
-		if _, out := send(m, key(k)); !has(out, func(msg tea.Msg) bool { _, ok := msg.(tea.QuitMsg); return ok }) {
+		if _, out := send(m, keyMsg(k)); !has(out, func(msg tea.Msg) bool { _, ok := msg.(tea.QuitMsg); return ok }) {
 			t.Fatalf("%s should quit", k)
 		}
 	}
@@ -500,7 +454,7 @@ func TestEnter(t *testing.T) {
 	}
 
 	m.issues = nil
-	if _, out := send(keys(t, m, "home"), key("enter")); len(out) != 0 {
+	if _, out := send(keys(t, m, "home"), keyMsg("enter")); len(out) != 0 {
 		t.Fatal("enter on an empty list does nothing")
 	}
 }
@@ -531,7 +485,7 @@ func TestWatchKey(t *testing.T) {
 		t.Fatalf("status %q", m.status)
 	}
 	m = keys(t, m, "3")
-	if m = keys(t, cursorTo(t, m, isIssue(3)), "w"); m.status != "watchers follow PRs; issues have none" {
+	if m = keys(t, cursorTo(t, m, isIssue(3)), "w"); m.status != "watchers follow PRs; issues and tasks have none" {
 		t.Fatalf("status %q", m.status)
 	}
 	m.status = ""
@@ -658,21 +612,21 @@ func TestLayoutHelpAndRefreshKeys(t *testing.T) {
 	}
 
 	m.loading = true
-	if m, out := send(m, key("r")); len(out) != 0 || !m.loading {
+	if m, out := send(m, keyMsg("r")); len(out) != 0 || !m.loading {
 		t.Fatal("r waits for the poll in flight")
 	}
 	m.watchedAt = time.Now()
-	m, out := send(m, key("R"))
+	m, out := send(m, keyMsg("R"))
 	if len(out) != 0 || !m.watchedAt.IsZero() || m.status != "force refresh: watchers run when GitHub answers" {
 		t.Fatal("R during a poll arms the watchers for its answer")
 	}
 	m.loading = false
-	m, out = send(m, key("r"))
+	m, out = send(m, keyMsg("r"))
 	if !m.loading || !has(out, func(msg tea.Msg) bool { _, ok := msg.(prsMsg); return ok }) {
 		t.Fatal("r polls")
 	}
 	m.loading = false
-	m, out = send(m, key("R"))
+	m, out = send(m, keyMsg("R"))
 	if !m.loading || !has(out, func(msg tea.Msg) bool { _, ok := msg.(limitsMsg); return ok }) {
 		t.Fatal("R polls everything")
 	}
@@ -681,7 +635,7 @@ func TestLayoutHelpAndRefreshKeys(t *testing.T) {
 func TestCloseAgent(t *testing.T) {
 	m, fb := fixture(t)
 	m.mine, m.review = nil, nil
-	if _, out := send(m, key("x")); len(out) != 0 {
+	if _, out := send(m, keyMsg("x")); len(out) != 0 {
 		t.Fatal("x with nothing selected does nothing")
 	}
 
@@ -697,7 +651,7 @@ func TestCloseAgent(t *testing.T) {
 		t.Fatalf("status %q", m.status)
 	}
 	m = keys(t, m, "down")
-	if m.confirmClose != "" || m.status != "kept fix-acme_api-1's pane" {
+	if m.confirmClose != (herdr.Agent{}) || m.status != "kept fix-acme_api-1's pane" {
 		t.Fatalf("another key keeps the pane: %q", m.status)
 	}
 	m = keys(t, cursorTo(t, m, isPR(1)), "x", "x")

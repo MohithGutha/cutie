@@ -16,9 +16,11 @@ const (
 )
 
 type Event struct {
-	At   time.Time
-	Kind EventKind
-	Text string
+	At    time.Time
+	Kind  EventKind
+	Text  string
+	Key   string
+	Agent string
 }
 
 const maxEvents = 100
@@ -28,38 +30,38 @@ func ref(p github.PR) string { return fmt.Sprintf("%s #%d", p.RepoName, p.Number
 // PREvents compares two GitHub snapshots and describes what changed.
 func PREvents(prev, next map[string]github.PR, now time.Time) []Event {
 	var evs []Event
-	add := func(k EventKind, format string, a ...any) {
-		evs = append(evs, Event{At: now, Kind: k, Text: fmt.Sprintf(format, a...)})
+	add := func(key string, k EventKind, format string, a ...any) {
+		evs = append(evs, Event{At: now, Kind: k, Text: fmt.Sprintf(format, a...), Key: key})
 	}
 	for key, n := range next {
 		o, existed := prev[key]
 		if !existed {
 			if !n.Mine {
-				add(EventInfo, "review wanted on %s by @%s", ref(n), n.Author)
+				add(key, EventInfo, "review wanted on %s by @%s", ref(n), n.Author)
 			}
 			continue
 		}
 		if n.LastFeedback.After(o.LastFeedback) && n.Mine {
-			add(EventBad, "new review feedback on %s", ref(n))
+			add(key, EventBad, "new review feedback on %s", ref(n))
 		}
 		if n.HeadOID != o.HeadOID && !n.Mine {
-			add(EventInfo, "@%s pushed to %s", n.Author, ref(n))
+			add(key, EventInfo, "@%s pushed to %s", n.Author, ref(n))
 		}
 		if n.CI != o.CI {
 			switch n.CI {
 			case "FAILURE", "ERROR":
-				add(EventBad, "CI failed on %s", ref(n))
+				add(key, EventBad, "CI failed on %s", ref(n))
 			case "SUCCESS":
-				add(EventGood, "CI passed on %s", ref(n))
+				add(key, EventGood, "CI passed on %s", ref(n))
 			}
 		}
 		if n.Status != o.Status && n.Status == github.StatusApproved {
-			add(EventGood, "%s approved", ref(n))
+			add(key, EventGood, "%s approved", ref(n))
 		}
 	}
 	for key, o := range prev {
 		if _, ok := next[key]; !ok {
-			add(EventInfo, "%s merged or closed", ref(o))
+			add(key, EventInfo, "%s merged or closed", ref(o))
 		}
 	}
 	return evs
@@ -77,12 +79,16 @@ func AgentEvents(prev, next []herdr.Agent, now time.Time) (evs []Event, blocked 
 		if !ok || was == a.Status {
 			continue
 		}
+		target := a.PaneID
+		if target == "" {
+			target = a.Name
+		}
 		switch {
 		case a.Status == "blocked":
-			evs = append(evs, Event{now, EventBad, a.Label() + " is waiting for you"})
+			evs = append(evs, Event{At: now, Kind: EventBad, Text: a.Label() + " is waiting for you", Agent: target})
 			blocked = append(blocked, a)
 		case was == "working" && (a.Status == "idle" || a.Status == "done"):
-			evs = append(evs, Event{now, EventGood, a.Label() + " finished"})
+			evs = append(evs, Event{At: now, Kind: EventGood, Text: a.Label() + " finished", Agent: target})
 		}
 	}
 	return evs, blocked

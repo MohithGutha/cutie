@@ -73,7 +73,7 @@ func TestStatusRules(t *testing.T) {
 func TestConvertFields(t *testing.T) {
 	p := convert(raw(t, `{`+head+`,"isDraft":false,"reviewDecision":"REVIEW_REQUIRED",
 		"author":{"login":"dependabot[bot]","__typename":"Bot"},
-		"reviewRequests":{"nodes":[{"requestedReviewer":{"login":"ann"}},{"requestedReviewer":{"name":"core-team"}}]},
+		"reviewRequests":{"nodes":[{"requestedReviewer":{"__typename":"User","login":"ann"}},{"requestedReviewer":{"__typename":"Team","name":"core-team"}}]},
 		"latestReviews":{"nodes":[{"state":"COMMENTED","author":{"login":"bob"}}]},
 		"commits":{"nodes":[{"commit":{"committedDate":"2026-11-01T10:00:00Z","statusCheckRollup":{"state":"FAILURE","contexts":{"nodes":[
 			{"__typename":"CheckRun","name":"test","status":"COMPLETED","conclusion":"FAILURE"},
@@ -88,7 +88,7 @@ func TestConvertFields(t *testing.T) {
 	if p.CI != "FAILURE" || len(p.Checks) != 2 || p.Checks[0] != (Check{"test", CheckFail}) || p.Checks[1] != (Check{"ci/legacy", CheckPass}) {
 		t.Fatalf("checks = %+v (CI %s)", p.Checks, p.CI)
 	}
-	want := []Reviewer{{"bob", "COMMENTED"}, {"ann", "REQUESTED"}, {"core-team", "REQUESTED"}}
+	want := []Reviewer{{"bob", "COMMENTED", "user"}, {"ann", "REQUESTED", "user"}, {"core-team", "REQUESTED", "team"}}
 	if len(p.Reviewers) != 3 || p.Reviewers[0] != want[0] || p.Reviewers[1] != want[1] || p.Reviewers[2] != want[2] {
 		t.Fatalf("reviewers = %+v", p.Reviewers)
 	}

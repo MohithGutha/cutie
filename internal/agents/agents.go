@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/rohansharmasitoula/cutie/internal/github"
+	"github.com/rohansharmasitoula/cutie/internal/tracker"
 )
 
 var nameInvalid = regexp.MustCompile(`[^a-z0-9-]+`)
@@ -39,11 +40,11 @@ const (
 // IsReview reports whether a herdr agent name is one cutie gave a review agent.
 func IsReview(agentName string) bool { return strings.HasPrefix(agentName, reviewPrefix+"-") }
 
-// IsOwn reports whether a herdr agent name has the prefix cutie gives its fix, review
-// and issue agents. Like IsReview it checks the prefix only, so an agent you name
-// "fix-..." yourself counts too.
+// IsOwn reports whether a herdr agent name has the prefix cutie gives its fix, review,
+// issue, task (TaskName) and clone (clone.AgentName) agents. Like IsReview it checks the
+// prefix only, so an agent you name "fix-..." yourself counts too.
 func IsOwn(agentName string) bool {
-	for _, prefix := range []string{fixPrefix, reviewPrefix, issuePrefix} {
+	for _, prefix := range []string{fixPrefix, reviewPrefix, issuePrefix, "cu", "lin", "cln"} {
 		if strings.HasPrefix(agentName, prefix+"-") {
 			return true
 		}
@@ -93,6 +94,25 @@ func TabLabel(p github.PR) string {
 // IssueTabLabel is the herdr tab label used for an issue inside its repo workspace.
 func IssueTabLabel(i github.Issue) string { return fmt.Sprintf("issue #%d", i.Number) }
 
+// TaskName is the herdr agent name for a ClickUp or Linear task: "cu-86abc12" for
+// CU-86abc12, "cu-dev-42" for a custom ID DEV-42, "lin-eng-123" for ENG-123. herdr
+// names must match [a-z][a-z0-9_-]{0,31}.
+func TaskName(t tracker.Task) string {
+	prefix := "cu-"
+	if t.Source == tracker.Linear {
+		prefix = "lin-"
+	}
+	ref := nameInvalid.ReplaceAllString(strings.ToLower(strings.TrimPrefix(t.Ref, "CU-")), "-")
+	name := prefix + strings.Trim(ref, "-")
+	if len(name) > 32 {
+		name = name[:32]
+	}
+	return strings.TrimRight(name, "-")
+}
+
+// TaskTabLabel is the herdr tab label used for a task inside its repo workspace: its ref.
+func TaskTabLabel(t tracker.Task) string { return t.Ref }
+
 // Baseline is the value a watcher compares against to detect new activity. For a PR
 // you review it marks a re-request: your last review's time while GitHub asks you to
 // review again, else empty. Each review you submit gives the next re-request a new value.
@@ -123,8 +143,8 @@ func Triggered(p github.PR, baseline string) bool {
 var defaultPrompts embed.FS
 
 // promptNames are the messages cutie sends: start or follow up, on your PR (fix) or
-// someone else's (review), and start on an issue assigned to you.
-var promptNames = []string{"fix-start", "fix-followup", "review-start", "review-followup", "issue-start"}
+// someone else's (review), and start on an issue or a ClickUp or Linear task assigned to you.
+var promptNames = []string{"fix-start", "fix-followup", "review-start", "review-followup", "issue-start", "task-start"}
 
 // RepoRules ends every message cutie writes for an agent: execute appends it to each
 // rendered prompt, built-in or from the override folder, and ModeChange to its text.
@@ -179,6 +199,12 @@ type IssueData struct {
 	URL, Repo, Title, Author string
 	Dir                      string // the clone; "" when none was found
 	Number                   int
+}
+
+// TaskData is what the task prompt template can use. File holds the task as written in
+// its tracker (title, status, description, …), so the agent needs no tracker access.
+type TaskData struct {
+	Source, Ref, URL, Title, File, Dir string
 }
 
 // LoadPrompts reads the built-in templates, replacing any that dir overrides. An empty
@@ -240,6 +266,12 @@ func (ps Prompts) render(p github.PR, dir, stage string, mode ReviewMode) (strin
 // IssueStart is the first message to a new agent for the issue whose clone is at dir.
 func (ps Prompts) IssueStart(i github.Issue, dir string) (string, error) {
 	return ps.execute("issue-start", IssueData{URL: i.URL, Repo: i.Repo, Title: i.Title, Author: i.Author, Dir: dir, Number: i.Number})
+}
+
+// TaskStart is the first message to a new agent for the task, whose text is in file and
+// whose repo's clone is at dir.
+func (ps Prompts) TaskStart(t tracker.Task, file, dir string) (string, error) {
+	return ps.execute("task-start", TaskData{Source: t.Source.Name(), Ref: t.Ref, URL: t.URL, Title: t.Title, File: file, Dir: dir})
 }
 
 // execute renders the template name and appends RepoRules, so a template, built-in or

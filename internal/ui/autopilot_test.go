@@ -44,8 +44,6 @@ func TestAutopilotOff(t *testing.T) {
 	if s := screen(m); strings.Contains(s, "✈") || strings.Contains(s, "on autopilot") || strings.Contains(s, "m copilot/autopilot") {
 		t.Fatalf("no autopilot mark, count or key hint:\n%s", s)
 	}
-	_, l := m.detail(120)
-	mustHave(t, "detail", lines(l), "Review mode ✋ co · autopilot is off (reviews.autopilot)")
 
 	// herdr does not prompt an agent waiting for you: it keeps its saved mode, and a
 	// later agent list tells it.

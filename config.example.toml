@@ -35,7 +35,7 @@ interval_minutes = 30
 guard_percent = 85
 
 [usage]
-# Where the 5 hour and 7 day bars come from: "omp" or "none".
+# Where Claude's 5 hour and 7 day bars come from: "omp" or "none". GPT's come from omp or the Codex CLI either way.
 limits = "omp"
 # Where the 24h panel and each agent's usage come from: "omp" (the default: dollars, omp
 # sessions), "claude-code" (tokens from Claude Code's own logs) or "none".

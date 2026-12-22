@@ -170,7 +170,7 @@ func TestQueueKey(t *testing.T) {
 		t.Fatalf("not actionable: %v %q", m.queue, m.status)
 	}
 	m.status = ""
-	if m = keys(t, cursorTo(t, m, isHeader("acme/api")), "a"); m.status != "" || len(m.queue) != 0 {
+	if m = keys(t, cursorTo(t, m, isHeader("@bob")), "a"); m.status != "" || len(m.queue) != 0 { // Review groups by author
 		t.Fatal("a on a header does nothing")
 	}
 	m = keys(t, m, "1")
@@ -351,4 +351,25 @@ func TestTheGuardFollowsTheRoomiestAccount(t *testing.T) {
 	if l, _ := m.fiveHour(); m.paused || l.Used != 0.30 {
 		t.Fatalf("paused %v window %v", m.paused, l.Used)
 	}
+}
+
+// < and > move the selected queued review one place earlier or later, and save the queue.
+func TestAngleBracketsReorderTheQueue(t *testing.T) {
+	m, _ := fixture(t)
+	m.review = append(m.review, byAuthor(6, "carol", github.StatusToReview), byAuthor(7, "dan", github.StatusToReview))
+	m = keys(t, m, "2")
+	for _, n := range []int{5, 6, 7} {
+		m = keys(t, cursorTo(t, m, isPR(n)), "a")
+	}
+	m = keys(t, cursorTo(t, m, isPR(6)), "<")
+	queueIs(t, m, "acme/api#6 acme/api#5 acme/api#7")
+	if m.status != "Review queue reordered" {
+		t.Fatalf("status %q", m.status)
+	}
+	m = keys(t, cursorTo(t, m, isPR(6)), "<") // already first
+	queueIs(t, m, "acme/api#6 acme/api#5 acme/api#7")
+	m = keys(t, cursorTo(t, m, isPR(6)), ">", ">")
+	queueIs(t, m, "acme/api#5 acme/api#7 acme/api#6")
+	m = keys(t, cursorTo(t, m, isPR(6)), ">") // already last
+	queueIs(t, m, "acme/api#5 acme/api#7 acme/api#6")
 }

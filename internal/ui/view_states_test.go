@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/charmbracelet/x/ansi"
-	"github.com/rohansharmasitoula/cutie/internal/github"
 	"github.com/rohansharmasitoula/cutie/internal/herdr"
 	"github.com/rohansharmasitoula/cutie/internal/omp"
 	"github.com/rohansharmasitoula/cutie/internal/usage"
@@ -36,10 +35,10 @@ func TestHeaderAndFooterStates(t *testing.T) {
 	mustHave(t, "footer", screen(m), " it broke")
 
 	m.mode = inputFilter
-	mustHave(t, "footer", screen(m), "enter keep · esc clear")
+	mustHave(t, "footer", screen(m), "enter  keep the filter    esc  clear")
 	m.mode = inputPrompt
 	m = cursorTo(t, m, isPR(1))
-	mustHave(t, "footer", screen(m), "→ fix-acme_api-1", "enter send · esc cancel")
+	mustHave(t, "footer", screen(m), "→ fix-acme_api-1", "enter  send    esc  cancel")
 	m = cursorTo(t, m, isHeader("acme/api"))
 	mustHave(t, "footer", screen(m), " →  ")
 }
@@ -96,62 +95,35 @@ func TestDetailStates(t *testing.T) {
 	m.help = false
 
 	m.mine, m.review = nil, nil
-	if title, l := m.detail(w); title != "Detail" || !strings.Contains(lines(l), "select a PR or issue") {
+	if title, l := m.detail(w); title != "Detail" || !strings.Contains(lines(l), "select a PR, issue or task") {
 		t.Fatalf("empty: %s %s", title, lines(l))
 	}
 
 	m, _ = fixture(t)
 	m.byName = map[string]herdr.Agent{"fix-acme_api-1": {Name: "fix-acme_api-1", Status: "working", Cost: 1.5}}
 	_, l := m.detail(w) // cursor 0: the api header
-	mustHave(t, "repo summary", lines(l), "needs work", "in review", "agents on this repo's PRs: $1.50")
+	mustHave(t, "repo summary", lines(l), "needs work", "in review", "agents used $1.50")
 
-	p := &m.mine[0]
-	p.Decision, p.Branch, p.Base = "CHANGES_REQUESTED", "feat", "main"
-	p.Checks = []github.Check{{Name: "unit", State: github.CheckPass}, {Name: "lint", State: github.CheckFail},
-		{Name: "e2e", State: github.CheckPending}, {Name: "docs", State: github.CheckSkip}}
-	p.Reviewers = []github.Reviewer{{Login: "ann", State: "APPROVED"}, {Login: "bob", State: "CHANGES_REQUESTED"},
-		{Login: "cy", State: "COMMENTED"}, {Login: "dee", State: "REQUESTED"}, {Login: "eve", State: "DISMISSED"}}
-	p.Threads = []github.Thread{{Author: "bob", Path: "a.go", Line: 3, Body: "why\nthis?"}, {Author: "ann", Path: "b.go", OnReviewer: true}}
-	m.watches[p.Key()] = ""
-	m.tail, m.tailFor = []string{"running tests"}, "fix-acme_api-1"
+	// The PR detail is upstream's review readiness (review_readiness_test.go); the fork
+	// adds the agent's usage to its agent line.
 	m = cursorTo(t, m, isPR(1))
 	title, l := m.detail(w)
-	if title != "acme/api #1" {
+	if title != "acme/api #1 · review readiness" {
 		t.Fatalf("title %q", title)
 	}
-	mustHave(t, "PR detail", lines(l), "feat → main", "changes requested", "last push", "◉ watching",
-		"Checks ✓ 1  ✗ 1  • 1  lint", "Reviewers ann ✓ · bob ✗ · cy 💬 · dee ⏳ · eve –", "Agent fix-acme_api-1 ● working · $1.50", "› running tests",
-		"Unresolved threads (2) · 1 waiting on the reviewer (replied or re-requested)", "a.go:3", "“why this?”", "↩ ann")
-
-	m.byName = map[string]herdr.Agent{}
-	m.inflight[p.Key()] = true
-	_, l = m.detail(w)
-	mustHave(t, "starting", lines(l), "Agent fix-acme_api-1 starting…")
-	delete(m.inflight, p.Key())
-	_, l = m.detail(w)
-	mustHave(t, "mine", lines(l), "starts an orchestrator as fix-acme_api-1")
-
-	m = cursorTo(t, m, isPR(2))
-	if _, l = m.detail(w); strings.Contains(lines(l), "starts") {
-		t.Fatalf("an in-review PR offers no agent: %s", lines(l))
-	}
-
-	m.tab = tabReview
-	m = cursorTo(t, m, isPR(5))
-	_, l = m.detail(w)
-	mustHave(t, "review", lines(l), "starts a reviewer as rev-acme_api-5")
+	mustHave(t, "PR detail", lines(l), "b1 → main · @me", "agent       working · $1.50")
 
 	m.tab = tabIssues
 	m = cursorTo(t, m, isHeader("acme/web"))
 	_, l = m.detail(w)
-	mustHave(t, "issue group", lines(l), "1 issue(s) assigned to you")
+	mustHave(t, "issue group", lines(l), "assigned    1 issue(s)")
 	m.issues[0].Body = "Steps:\r\n1. open it"
 	m = cursorTo(t, m, isIssue(3))
 	title, l = m.detail(w)
 	if title != "acme/web #3" {
 		t.Fatalf("title %q", title)
 	}
-	mustHave(t, "issue", lines(l), "Bug", "@ann", "bug", "2 comment(s)", "Description", "1. open it", "starts")
+	mustHave(t, "issue", lines(l), "Bug", "@ann", "labels      bug", "comments    2", "Description", "1. open it", "starts an agent on the issue")
 	m.issues[0].Labels, m.issues[0].Body = nil, ""
 	if _, l = m.detail(w); strings.Contains(lines(l), "Description") {
 		t.Fatal("no body, no description")
@@ -165,8 +137,8 @@ func TestSidePanels(t *testing.T) {
 	}
 	m.agents = []herdr.Agent{{Kind: "x", PaneID: "p1", Status: "weird"}, {Name: "b", Status: "working", Cost: 2}, {Name: "c", Status: "odd"}}
 	got := strings.Split(lines(m.agentsBody(40)), "\n")
-	if !strings.Contains(got[0], "total $2.00") || !strings.Contains(got[1], "b") {
-		t.Fatalf("known states first: %q", got)
+	if !strings.Contains(got[1], "b") || m.agentsTitle() != "Agents · 3 · $2.00" {
+		t.Fatalf("known states first: %q, title %q", got, m.agentsTitle())
 	}
 
 	m.cfg.HasOmp = false
@@ -190,19 +162,9 @@ func TestSidePanels(t *testing.T) {
 	if strings.Contains(lines(m.tokensBody(40)), "opus") {
 		t.Fatal("no cost, no model split")
 	}
-
-	m.events = nil
-	mustHave(t, "activity", lines(m.activityBody(80)), "quiet so far")
-	m.events = []Event{{time.Now(), EventGood, "good"}, {time.Now(), EventBad, "bad"}, {time.Now(), EventInfo, "info"}}
-	mustHave(t, "activity", lines(m.activityBody(80)), "good", "bad", "info")
 }
 
 func TestLayoutEdges(t *testing.T) {
-	m, _ := fixture(t)
-	m.sizes.Activity = 9
-	if m.activityH() != 9 {
-		t.Fatalf("a dragged activity height is kept: %d", m.activityH())
-	}
 	if panel("t", nil, 3, 5, false) != "" || panel("t", nil, 10, 1, false) != "" {
 		t.Fatal("a panel too small to draw is empty")
 	}

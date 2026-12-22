@@ -13,6 +13,7 @@ import (
 	"github.com/rohansharmasitoula/cutie/internal/herdr"
 	"github.com/rohansharmasitoula/cutie/internal/omp"
 	"github.com/rohansharmasitoula/cutie/internal/state"
+	"github.com/rohansharmasitoula/cutie/internal/tracker"
 	"github.com/rohansharmasitoula/cutie/internal/usage"
 )
 
@@ -27,7 +28,7 @@ func TestTokensWhenTheSourceHasNoPrices(t *testing.T) {
 	if strings.Contains(body, "$") || strings.Contains(body, "haiku") {
 		t.Fatalf("no dollars without prices, and shares under 1%% are left out:\n%s", body)
 	}
-	mustHave(t, "header", screen(m), "24h 835M tok")
+	mustHave(t, "header", screen(m), "835M tok 24h")
 
 	m.stats = &usage.Stats{Cost: -1}
 	if strings.Contains(lines(m.tokensBody(48)), "opus") {
@@ -44,30 +45,39 @@ func TestAgentsShowTokensOrDollars(t *testing.T) {
 	}
 	m.byName = map[string]herdr.Agent{"fix-acme_api-1": m.agents[0]}
 	body := lines(m.agentsBody(60))
-	mustHave(t, "agents", body, "total $2.50 · 1M tok", "1M tok", "$2.50")
+	mustHave(t, "agents", body, "fix-acme_api-1 working", "1M tok", "$2.50")
+	if got := m.agentsTitle(); got != "Agents · 3 · $2.50 · 1M tok" {
+		t.Fatalf("title %q", got)
+	}
 	mustHave(t, "row", screen(cursorTo(t, m, isPR(1))), "● working 1M tok")
 	_, l := m.detail(80)
-	mustHave(t, "repo summary", lines(l), "agents on this repo's PRs: 1M tok")
+	mustHave(t, "repo summary", lines(l), "agents used 1M tok")
 	_, l = cursorTo(t, m, isPR(1)).detail(80)
-	mustHave(t, "agent line", lines(l), "Agent fix-acme_api-1 ● working · 1M tok")
+	mustHave(t, "agent line", lines(l), "agent       working · 1M tok")
 
-	m.agents = []herdr.Agent{{Name: "a", Cost: 3, Tokens: -1}}
-	mustHave(t, "dollars only", lines(m.agentsBody(60)), "total $3.00")
-	m.agents = []herdr.Agent{{Name: "a", Cost: -1, Tokens: 5_000}}
-	mustHave(t, "tokens only", lines(m.agentsBody(60)), "total 5K tok")
-	m.agents = []herdr.Agent{{Name: "a", Cost: -1, Tokens: -1}}
-	mustHave(t, "nothing known", lines(m.agentsBody(60)), "total $0.00")
+	for _, c := range []struct {
+		a    herdr.Agent
+		want string
+	}{
+		{herdr.Agent{Name: "a", Cost: 3, Tokens: -1}, "Agents · 1 · $3.00"},      // dollars only
+		{herdr.Agent{Name: "a", Cost: -1, Tokens: 5_000}, "Agents · 1 · 5K tok"}, // tokens only
+		{herdr.Agent{Name: "a", Cost: -1, Tokens: -1}, "Agents · 1 · $0.00"},     // nothing known
+	} {
+		if m.agents = []herdr.Agent{c.a}; m.agentsTitle() != c.want {
+			t.Errorf("title %q, want %q", m.agentsTitle(), c.want)
+		}
+	}
 }
 
 func TestUsageSourcesOffOrMissing(t *testing.T) {
 	m, _ := fixture(t)
 	m.cfg.Limits, m.cfg.Spend = config.LimitsNone, config.SpendNone
-	body := lines(m.tokensBody(60))
+	_, body, _ := strings.Cut(lines(m.tokensBody(60)), "Claude") // usage.limits is Claude's; GPT has its own section
 	if strings.Contains(body, "plan limits") || strings.Contains(body, "usage") || strings.Contains(body, "omp") {
 		t.Fatalf("sources turned off show nothing:\n%s", body)
 	}
-	if _, out := send(m, limitTickMsg{}); len(out) != 0 {
-		t.Fatal("limits off: no poll")
+	if _, out := send(m, limitTickMsg{}); has(out, func(msg tea.Msg) bool { _, ok := msg.(limitsMsg); return ok }) {
+		t.Fatal("limits off: no poll") // GPT limits poll on the same tick
 	}
 	if _, out := send(m, statsTickMsg{}); len(out) != 0 {
 		t.Fatal("usage off: no poll")
@@ -82,7 +92,7 @@ func TestUsageSourcesOffOrMissing(t *testing.T) {
 		t.Fatal("Claude Code usage is read without omp")
 	}
 	m.cfg.HasOmp, m.limits = true, []omp.Limit{{Window: "5h", Used: 0.1}}
-	if body := lines(m.tokensBody(60)); strings.Contains(body, "plan limits") {
+	if _, body, _ := strings.Cut(lines(m.tokensBody(60)), "Claude"); strings.Contains(body, "plan limits") {
 		t.Fatalf("limits shown, no placeholder:\n%s", body)
 	}
 }
@@ -188,9 +198,13 @@ func TestOwnAgentsCountsStartsOnTheirWay(t *testing.T) {
 	m.inflight[m.mine[0].Key()] = true
 	m.inflight[m.issues[0].Key()] = true
 	m.inflight[m.review[0].Key()] = true // a prompt to a live agent, not a start
-	if n := m.ownAgents(); n != 3 {
-		t.Fatalf("own agents = %d, want 3 (rev-acme_api-5 live, fix #1 and issue #3 starting)", n)
+	task := tracker.Task{Source: tracker.Linear, ID: "1", Ref: "ENG-1"}
+	m.tasks = map[tracker.Source][]tracker.Task{tracker.Linear: {task, {Source: tracker.Linear, ID: "2", Ref: "ENG-2"}}}
+	m.inflight[task.Key()] = true
+	if n := m.ownAgents(); n != 4 {
+		t.Fatalf("own agents = %d, want 4 (rev-acme_api-5 live, fix #1, issue #3 and ENG-1 starting)", n)
 	}
+	m.tasks = nil
 	m.cfg.MaxAgents = 0
 	p := minePR("api", 9)
 	m.mine = []github.PR{p}
@@ -261,7 +275,7 @@ func TestAJustStartedAgentCountsTowardTheCap(t *testing.T) {
 func TestZeroDollarsAreDollars(t *testing.T) {
 	m, _ := fixture(t)
 	m.stats = &usage.Stats{Cost: 0, Tokens: 0}
-	mustHave(t, "header", screen(m), "24h $0.00")
+	mustHave(t, "header", screen(m), "$0.00 24h")
 	if got := agentUsage(herdr.Agent{Cost: 0, Tokens: -1}); got != "$0.00" {
 		t.Fatalf("an agent that cost nothing: %q", got)
 	}

@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -17,7 +19,9 @@ import (
 	"github.com/rohansharmasitoula/cutie/internal/herdr"
 	"github.com/rohansharmasitoula/cutie/internal/omp"
 	"github.com/rohansharmasitoula/cutie/internal/state"
+	"github.com/rohansharmasitoula/cutie/internal/system"
 	"github.com/rohansharmasitoula/cutie/internal/testutil"
+	"github.com/rohansharmasitoula/cutie/internal/tracker"
 	"github.com/rohansharmasitoula/cutie/internal/usage"
 )
 
@@ -52,6 +56,18 @@ func (f *fakeBackend) Snapshot() (github.Snapshot, error) { return f.snap, nil }
 func (f *fakeBackend) Agents() ([]herdr.Agent, error)     { return f.agents, nil }
 func (f *fakeBackend) Limits() ([]omp.Limit, error)       { return f.limits, nil }
 func (f *fakeBackend) Stats() (usage.Stats, error)        { return f.stats, nil }
+func (f *fakeBackend) Saved() savedData                   { return savedData{} }
+func (f *fakeBackend) GPT() ([]omp.Account, error)        { return nil, nil }
+
+// Readiness answers at once with an error, so tests never reach GitHub and never save
+// PR details (only a complete answer is saved).
+func (f *fakeBackend) Readiness(context.Context, string, int) (github.Readiness, error) {
+	return github.Readiness{}, errors.New("no GitHub in tests")
+}
+func (f *fakeBackend) System() (system.Stats, error) { return system.Stats{}, nil }
+func (f *fakeBackend) Tasks(tracker.Source) ([]tracker.Task, error) {
+	return nil, nil
+}
 func (f *fakeBackend) Tail(string, int) ([]string, error) { return f.tail, f.tailErr }
 func (f *fakeBackend) Start(ws, tab, dir, agent, kind, prompt string, args []string) error {
 	f.starts = append(f.starts, startCall{ws, tab, dir, agent, kind, prompt, args})
@@ -80,6 +96,7 @@ func newTestModel(t *testing.T, cfg config.Config) (model, *fakeBackend) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	cfg.Issues = true // config.Load's default: the GitHub issues tab is on
 	m := newModel(cfg, ps, state.Watches{}, nil, state.QueueFront{}, state.Modes{}, state.DefaultSizes(), state.SeenReviews{})
 	fb := &fakeBackend{}
 	m.be = fb
@@ -121,7 +138,7 @@ func TestCloneForUsesTheFolders(t *testing.T) {
 	}
 }
 
-// The dashboard starts from the saved review queue, A marks, review modes and listed
+// The dashboard starts from the saved review queue, front marks, review modes and listed
 // review requests, so they survive a restart and the next save keeps them. The demo
 // shows none of yours.
 func TestNewModelKeepsTheSavedQueueAndModes(t *testing.T) {

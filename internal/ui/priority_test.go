@@ -85,9 +85,13 @@ func TestWatchersQueuePriorityReRequestsFirst(t *testing.T) {
 	}
 }
 
-// A puts a review first in the queue whoever wrote it, ahead of reviews.priority PRs and
-// of earlier A's. Priority PRs queued later join behind it, and a takes it out again.
-func TestAPutsAReviewFirst(t *testing.T) {
+// putFirst puts the selected review first in the queue. The fork bound this to A, which
+// upstream now uses for its actions menu.
+func putFirst(m model) model { return m.queueFirst() }
+
+// Putting a review first puts it ahead of reviews.priority PRs and of earlier ones put
+// first. Priority PRs queued later join behind it, and a takes it out again.
+func TestPutFirstPutsAReviewFirst(t *testing.T) {
 	m, _ := fixture(t)
 	m.cfg.Priority = []string{"alice"}
 	m.review = append(m.review, byAuthor(6, "alice", github.StatusToReview), byAuthor(7, "carol", github.StatusToReview),
@@ -95,7 +99,7 @@ func TestAPutsAReviewFirst(t *testing.T) {
 	m.queue = state.Queue{"acme/api#6", "acme/api#5"}
 	m = keys(t, m, "2")
 
-	m = keys(t, cursorTo(t, m, isPR(7)), "A")
+	m = putFirst(cursorTo(t, m, isPR(7)))
 	queueIs(t, m, "acme/api#7 acme/api#6 acme/api#5")
 	frontIs(t, m, "acme/api#7")
 	if m.status != "put #7 first in the review queue (3 in queue)" {
@@ -106,7 +110,7 @@ func TestAPutsAReviewFirst(t *testing.T) {
 	if m.status != "queued #8 for review (★ place 3 of 4)" {
 		t.Fatalf("status %q", m.status)
 	}
-	m = keys(t, cursorTo(t, m, isPR(5)), "A")
+	m = putFirst(cursorTo(t, m, isPR(5)))
 	queueIs(t, m, "acme/api#5 acme/api#7 acme/api#6 acme/api#8")
 	frontIs(t, m, "acme/api#5", "acme/api#7")
 
@@ -115,24 +119,24 @@ func TestAPutsAReviewFirst(t *testing.T) {
 	frontIs(t, m, "acme/api#7")
 	m = keys(t, cursorTo(t, m, isPR(5)), "a")
 	queueIs(t, m, "acme/api#7 acme/api#6 acme/api#8 acme/api#5")
-	m = keys(t, cursorTo(t, m, isPR(7)), "A")
+	m = putFirst(cursorTo(t, m, isPR(7)))
 	queueIs(t, m, "acme/api#7 acme/api#6 acme/api#8 acme/api#5")
 	frontIs(t, m, "acme/api#7")
 
 	m.status = ""
-	if m = keys(t, cursorTo(t, m, isPR(10)), "A"); m.status != "#10 is reviewed: nothing for an agent to do" || len(m.queue) != 4 {
+	if m = putFirst(cursorTo(t, m, isPR(10))); m.status != "#10 is reviewed: nothing for an agent to do" || len(m.queue) != 4 {
 		t.Fatalf("not actionable: %v %q", m.queue, m.status)
 	}
 	m.status = ""
-	if m = keys(t, cursorTo(t, m, isHeader("acme/api")), "A"); m.status != "" || len(m.queue) != 4 {
-		t.Fatal("A on a header does nothing")
+	if m = putFirst(cursorTo(t, m, isHeader("@carol"))); m.status != "" || len(m.queue) != 4 {
+		t.Fatal("a header is not put first")
 	}
 	m = keys(t, m, "1")
-	if m = keys(t, cursorTo(t, m, isPR(1)), "A"); m.status != "the queue is for PRs you review; enter starts an agent here" || len(m.queue) != 4 {
+	if m = putFirst(cursorTo(t, m, isPR(1))); m.status != "the queue is for PRs you review; enter starts an agent here" || len(m.queue) != 4 {
 		t.Fatalf("your own PR: %q", m.status)
 	}
 	m.filter = "nothing matches this"
-	if m = keys(t, m, "A"); len(m.queue) != 4 {
+	if m = putFirst(m); len(m.queue) != 4 {
 		t.Fatal("no row, nothing queued")
 	}
 }
@@ -213,10 +217,20 @@ func TestPriorityPeopleListFirstInTheReviewTab(t *testing.T) {
 
 	m.review = []github.PR{bob, alice}
 	m = keys(t, m, "2")
+	mustHave(t, "headers", screen(m), "★ @alice", "▾ @bob") // grouped by author, the header names them
+	if strings.Contains(screen(m), "★ @bob") {
+		t.Fatal("bob is not a priority person")
+	}
+	m.byUser = false // by repo, each row names its author
 	mustHave(t, "rows", screen(m), "★ @alice", "  @bob")
 	if strings.Contains(screen(m), "★ @bob") {
 		t.Fatal("bob is not a priority person")
 	}
+	m.tab = tabLinear // a Linear team or ClickUp list named like a priority person is not them
+	if h := m.renderHeader(item{header: true, repo: "alice", label: "alice", count: 1}, 40); strings.Contains(h, "★") {
+		t.Fatalf("task group starred: %q", h)
+	}
+	m.tab = tabReview
 	m = cursorTo(t, m, isPR(6))
 	_, l := m.detail(120)
 	if strings.Contains(lines(l), "★") {
@@ -233,16 +247,12 @@ func TestPriorityPeopleListFirstInTheReviewTab(t *testing.T) {
 	}
 }
 
-// The queue panel marks PRs put first with A (↑) and priority people's PRs (★); the
-// help and the key line name A.
-func TestQueueMarksAndHelp(t *testing.T) {
+// The queue panel marks PRs put first (↑) and priority people's PRs (★).
+func TestQueueMarks(t *testing.T) {
 	m, _ := fixture(t)
 	m.cfg.Priority = []string{"alice"}
 	m.review = append(m.review, byAuthor(6, "alice", github.StatusToReview), byAuthor(7, "carol", github.StatusToReview))
 	m.queue = state.Queue{"acme/api#7", "acme/api#6", "acme/api#5"}
 	m.front = state.QueueFront{"acme/api#7": true}
 	mustHave(t, "queue", lines(m.queueLines(100)), "1 ↑ api #7", "2 ★ api #6", "3 api #5")
-	m = keys(t, m, "2")
-	mustHave(t, "key line", screen(m), "a queue review · A queue first · w watch")
-	mustHave(t, "help", lines(helpLines()), "A              queue a review first, ahead of ★ reviews.priority PRs")
 }

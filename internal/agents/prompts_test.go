@@ -8,9 +8,10 @@ import (
 	"testing"
 
 	"github.com/rohansharmasitoula/cutie/internal/github"
+	"github.com/rohansharmasitoula/cutie/internal/tracker"
 )
 
-// startPrompts renders the three built-in start prompts for a clone at dir.
+// startPrompts renders the four built-in start prompts for a clone at dir.
 func startPrompts(t *testing.T, dir string, mode ReviewMode) map[string]string {
 	t.Helper()
 	ps, err := LoadPrompts("")
@@ -22,10 +23,11 @@ func startPrompts(t *testing.T, dir string, mode ReviewMode) map[string]string {
 	fix, err1 := ps.Start(pr, dir, mode)
 	review, err2 := ps.Start(rev, dir, mode)
 	issue, err3 := ps.IssueStart(github.Issue{URL: "u", Repo: "acme/api", Number: 3, Title: "T", Author: "a"}, dir)
-	if err := errors.Join(err1, err2, err3); err != nil {
+	task, err4 := ps.TaskStart(tracker.Task{Source: tracker.Linear, Ref: "ENG-1", URL: "u", Title: "T"}, "/t/ENG-1.md", dir)
+	if err := errors.Join(err1, err2, err3, err4); err != nil {
 		t.Fatal(err)
 	}
-	return map[string]string{"fix-start": fix, "review-start": review, "issue-start": issue}
+	return map[string]string{"fix-start": fix, "review-start": review, "issue-start": issue, "task-start": task}
 }
 
 // An agent can start away from the clone (start_in = "folder"), so the start prompts say
@@ -35,6 +37,7 @@ func TestStartPromptsNameTheClone(t *testing.T) {
 	for name, want := range map[string]string{
 		"fix-start":    "branch feat/x into main). Its clone is at /src/api. Use `gh`",
 		"issue-start":  "acme/api #3: T). Its clone is at /src/api. Read it",
+		"task-start":   "ENG-1 (u): T. Its clone is at /src/api. Read /t/ENG-1.md first",
 		"review-start": "`gh pr diff`, and the code around the diff in the clone at /src/api (its checkout may be on another branch), using the PR description",
 	} {
 		if !strings.Contains(got[name], want) {
@@ -47,6 +50,7 @@ func TestStartPromptsNameTheClone(t *testing.T) {
 	for name, want := range map[string]string{
 		"fix-start":    "branch feat/x into main). Use `gh`",
 		"issue-start":  "acme/api #3: T). Read it",
+		"task-start":   "ENG-1 (u): T. Read /t/ENG-1.md first",
 		"review-start": "`gh pr diff`, using the PR description",
 	} {
 		if !strings.Contains(got[name], want) || strings.Contains(got[name], "clone") {
