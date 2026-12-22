@@ -319,7 +319,7 @@ func (m model) footer() string {
 			line1 = dim.Render(" " + m.status)
 		}
 	}
-	keys := " enter agent · a queue review · m copilot/autopilot (per PR) · w watch · p prompt · x close agent · o open · tab mine/review/issues · / filter · s sort · g group · b bots · d drafts · space fold · R force · drag borders to resize · = reset · ? help · q quit"
+	keys := " enter agent · a queue review · A queue first · m copilot/autopilot (per PR) · w watch · p prompt · x close agent · o open · tab mine/review/issues · / filter · s sort · g group · b bots · d drafts · space fold · R force · drag borders to resize · = reset · ? help · q quit"
 	if !m.cfg.Autopilot {
 		keys = strings.Replace(keys, " · m copilot/autopilot (per PR)", "", 1)
 	}
@@ -435,7 +435,7 @@ func (m model) renderItem(it item, selected bool, w int) string {
 		right = append(right, dim.Render(fmt.Sprintf("%d on reviewer", n)))
 	}
 	if !p.Mine {
-		right = append(right, dim.Render("@"+p.Author))
+		right = append(right, m.author(p))
 	}
 	if wait := utils.Ago(p.LastCommit); wait != "" {
 		right = append(right, fg(waitColor(time.Since(p.LastCommit)), wait))
@@ -575,7 +575,11 @@ func (m model) detail(w int) (string, []string) {
 	add := func(s ...string) { l = append(l, s...) }
 
 	add(bold.Render(p.Title))
-	meta := fmt.Sprintf("%s → %s · @%s · updated %s ago", p.Branch, p.Base, p.Author, utils.Ago(p.UpdatedAt))
+	star := ""
+	if m.isPriority(p) {
+		star = "★ "
+	}
+	meta := fmt.Sprintf("%s → %s · %s@%s · updated %s ago", p.Branch, p.Base, star, p.Author, utils.Ago(p.UpdatedAt))
 	add(dim.Render(meta))
 	state := fg(statusColor[p.Status], p.Status.Label())
 	if p.Decision != "" {
@@ -758,6 +762,7 @@ func helpLines() []string {
 		{"x x", "close the row's agent pane (asks first)"},
 		{"w", "watch a PR: wake the agent on new feedback / a re-request"},
 		{"a", "queue a review: agents review one PR at a time (again to unqueue)"},
+		{"A", "queue a review first, ahead of ★ reviews.priority PRs"},
 		{"m", "review mode of the PR: copilot waits for your OK; autopilot, when reviews.autopilot is on, posts, approves / requests changes and opens follow-up issues (works mid-review)"},
 		{"o", "open the PR or issue in the browser"},
 		{"tab, 1, 2, 3", "Mine / Review / Issues"},
@@ -812,13 +817,32 @@ func (m model) queueLines(w int) []string {
 			l = append(l, dim.Render(fmt.Sprintf("%d %s (not open)", i+1, key)))
 			continue
 		}
-		left := fmt.Sprintf("%s %s %s", dim.Render(fmt.Sprint(i+1)), bold.Render(ref(p)), p.Title)
+		left := fmt.Sprintf("%s %s%s %s", dim.Render(fmt.Sprint(i+1)), m.queueMark(p), bold.Render(ref(p)), p.Title)
 		l = append(l, utils.Spread(left, m.modeMark(p)+" "+fg(statusColor[p.Status], p.Status.Label()), w))
 	}
 	if more := len(m.queue) - queueShown; more > 0 {
 		l = append(l, dim.Render(fmt.Sprintf("… %d more", more)))
 	}
 	return append(l, "")
+}
+
+// queueMark marks a queued PR put first with A (↑) or opened by a reviews.priority person (★).
+func (m model) queueMark(p github.PR) string {
+	switch {
+	case m.front[p.Key()]:
+		return accent.Render("↑") + " "
+	case m.isPriority(p):
+		return warn.Render("★") + " "
+	}
+	return ""
+}
+
+// author is a review PR's author, starred when they are in reviews.priority.
+func (m model) author(p github.PR) string {
+	if m.isPriority(p) {
+		return warn.Render("★ @" + p.Author)
+	}
+	return dim.Render("@" + p.Author)
 }
 
 // modeMark is a review PR's mode as a short coloured tag.

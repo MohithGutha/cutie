@@ -81,6 +81,10 @@ func run() error {
 	if err != nil {
 		return utils.Wrap("loading the review queue", err)
 	}
+	front, err := state.LoadQueueFront()
+	if err != nil {
+		return utils.Wrap("loading the review queue", err)
+	}
 	modes, err := state.LoadModes()
 	if err != nil {
 		return utils.Wrap("loading review modes", err)
@@ -89,5 +93,5 @@ func run() error {
 	if err != nil {
 		return utils.Wrap("loading sizes", err)
 	}
-	return runUI(cfg, prompts, watches, queue, modes, sizes)
+	return runUI(cfg, prompts, watches, queue, front, modes, sizes)
 }

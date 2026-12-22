@@ -44,6 +44,10 @@ max_running = 4
 # Let `m` switch a PR you review to autopilot: its agent posts the review and opens
 # follow-up issues without asking you. Off: every review waits for your OK.
 autopilot = false
+# GitHub user names whose PRs you review go first: they join the review queue ahead of
+# everyone else's and list first in the Review tab, marked ★. Everyone listed is equal.
+# For example: priority = ["octocat", "hubot"]
+priority = []
 
 [updates]
 # Look up upstream cutie's latest release when cutie starts and every 12 hours, and say

@@ -95,6 +95,7 @@ cutie reads `config.toml` from its folder (`~/Library/Application Support/cutie/
 | `usage.limits` | `"omp"` | Where the 5 hour and 7 day bars come from: `"omp"` or `"none"` |
 | `usage.spend` | `"omp"` | Where the 24h panel and each agent's usage come from: `"omp"` (dollars, for omp sessions), `"claude-code"` (tokens, read from Claude Code's logs in `~/.claude/projects` or `$CLAUDE_CONFIG_DIR/projects`) or `"none"` |
 | `reviews.autopilot` | `false` | Let `m` switch a PR you review to autopilot, whose agent posts the review and opens follow-up issues without asking you |
+| `reviews.priority` | `[]` | GitHub user names whose PRs you review come first: they join the review queue ahead of everyone else's and list first within each status in the Review tab, marked ★. Everyone listed is equal |
 | `agents.max_running` | `4` | Watchers and the review queue start no new agent while this many of cutie's agents are open, idle ones included; `0` means no cap. Agents you opened yourself don't count, and `enter` is never held |
 | `updates.check` | `true` | Look up upstream cutie's latest release when cutie starts and every 12 hours, and say when there is a newer one to merge into the fork; `false` makes no release call |
 
@@ -169,6 +170,7 @@ The mode goes out with each review prompt (`enter`, the queue, watchers). Switch
 | `x` `x` | Close the row's agent pane (the first `x` asks) |
 | `w` | Watch or unwatch the PR |
 | `a` | Add the PR you review to the review queue, or take it out |
+| `A` | Put the PR you review first in the review queue, whoever wrote it (`a` takes it out) |
 | `m` | Switch the PR's review mode: copilot ↔ autopilot (also mid-review), when `reviews.autopilot` is on |
 | `o` | Open the PR or issue in the browser |
 | `tab` / `1` / `2` / `3` | Mine / Review / Issues |
@@ -205,17 +207,17 @@ For `owner/repo#N`, cutie uses the herdr workspace labelled `owner/repo` (create
 
 ### Watchers
 
-`w` remembers the PR's current state. Every `CUTIE_WATCH_MINUTES`, a watched PR with newer activity is acted on. On your PR, newer activity is review feedback: its agent is woken with the follow-up prompt, or a new agent started, and the watcher waits while that agent is working or waiting for you. On a PR you review, it is a re-request (pushes alone don't count): the PR joins the end of the review queue, unless it is already in it, so watched reviews also run one at a time. All watchers pause above `CUTIE_GUARD`. Watches end when the PR is merged or closed, and only run while cutie is open. The Activity panel logs every check. When `agents.max_running` of cutie's agents are already running, a watcher that would start one more on your PR waits for the next check instead, so a burst of review feedback can't open a session per PR. The review queue waits at the same cap.
+`w` remembers the PR's current state. Every `CUTIE_WATCH_MINUTES`, a watched PR with newer activity is acted on. On your PR, newer activity is review feedback: its agent is woken with the follow-up prompt, or a new agent started, and the watcher waits while that agent is working or waiting for you. On a PR you review, it is a re-request (pushes alone don't count): the PR joins the review queue as with `a`, unless it is already in it, so watched reviews also run one at a time. All watchers pause above `CUTIE_GUARD`. Watches end when the PR is merged or closed, and only run while cutie is open. The Activity panel logs every check. When `agents.max_running` of cutie's agents are already running, a watcher that would start one more on your PR waits for the next check instead, so a burst of review feedback can't open a session per PR. The review queue waits at the same cap.
 
 herdr notifications fire when an agent starts waiting for you and when a watched PR of yours gets new feedback.
 
 ### Review queue
 
-`a` on a PR in the Review tab puts it at the end of the review queue instead of starting an agent now; a watcher does the same when a watched review PR is re-requested. The queue starts one review at a time: the next PR gets its agent only when no review agent is starting, working or waiting for you. A PR that was merged, closed or no longer needs your review leaves the queue when its turn comes. The queue holds above `CUTIE_GUARD`, like the watchers, and while `agents.max_running` of cutie's agents are open, idle ones included, since a finished copilot draft stays open until you OK it. It survives restarts and only runs while cutie is open. The top of the Agents panel lists the queue in order and says what it is waiting for.
+`a` on a PR in the Review tab puts it in the review queue instead of starting an agent now; a watcher does the same when a watched review PR is re-requested. It joins at the end, unless its author is in `reviews.priority`: then it joins ahead of everyone else's, behind the priority PRs already waiting, marked ★. `A` puts a PR first whoever wrote it, ahead of priority PRs that join later too, marked ↑; the newest `A` goes first. A review that is already running is never interrupted, and a changed `reviews.priority` reorders what is already queued the next time cutie starts. The queue starts one review at a time: the next PR gets its agent only when no review agent is starting, working or waiting for you. A PR that was merged, closed or no longer needs your review leaves the queue when its turn comes. The queue holds above `CUTIE_GUARD`, like the watchers, and while `agents.max_running` of cutie's agents are open, idle ones included, since a finished copilot draft stays open until you OK it. It survives restarts and only runs while cutie is open. The top of the Agents panel lists the queue in order and says what it is waiting for.
 
 ### Files
 
-cutie keeps `config.toml`, `watches.json`, `queue.json`, `modes.json`, `sizes.json` and `prompts/` in `~/Library/Application Support/cutie/` (macOS) or `~/.config/cutie/` (Linux).
+cutie keeps `config.toml`, `watches.json`, `queue.json`, `queue-front.json` (what `A` put first), `modes.json`, `sizes.json` and `prompts/` in `~/Library/Application Support/cutie/` (macOS) or `~/.config/cutie/` (Linux).
 
 ## Project layout
 

@@ -77,7 +77,7 @@ func newTestModel(t *testing.T, cfg config.Config) (model, *fakeBackend) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := newModel(cfg, ps, state.Watches{}, nil, state.Modes{}, state.DefaultSizes())
+	m := newModel(cfg, ps, state.Watches{}, nil, state.QueueFront{}, state.Modes{}, state.DefaultSizes())
 	fb := &fakeBackend{}
 	m.be = fb
 	return m, fb

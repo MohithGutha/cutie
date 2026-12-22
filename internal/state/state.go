@@ -1,4 +1,5 @@
-// Package state keeps cutie's files: watched PRs, the review queue, review modes and panel sizes.
+// Package state keeps cutie's files: watched PRs, the review queue and the PRs put first
+// in it, review modes and panel sizes.
 package state
 
 import (
@@ -68,6 +69,17 @@ func LoadQueue() (Queue, error) {
 }
 
 func (q Queue) Save() error { return saveState("queue.json", q) }
+
+// QueueFront is the review PR keys put first in the review queue with A. They stay ahead
+// of reviews.priority PRs until their review starts or they leave the queue.
+type QueueFront map[string]bool
+
+func LoadQueueFront() (QueueFront, error) {
+	f := QueueFront{}
+	return f, loadState("queue-front.json", &f)
+}
+
+func (f QueueFront) Save() error { return saveState("queue-front.json", f) }
 
 // Modes maps a review PR's key → its review mode ("autopilot"); PRs not listed use copilot.
 type Modes map[string]string

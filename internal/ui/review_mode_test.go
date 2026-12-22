@@ -174,7 +174,7 @@ func TestQueueAndModeViews(t *testing.T) {
 	m = cursorTo(t, m, isPR(5))
 
 	mustHave(t, "header", screen(m), "✈ 1 on autopilot", "⧗ 7 queued", "⏸ watchers and queue paused",
-		"a queue review · m copilot/autopilot (per PR)")
+		"a queue review · A queue first · m copilot/autopilot (per PR)")
 	mustHave(t, "row", screen(m), "✈ auto", "⧗ queue 1", "✋ co", "⧗ queue 2")
 	_, l := m.detail(120)
 	mustHave(t, "detail", lines(l), "⧗ 1 of 7 in the review queue", "Review mode ✈ auto · m switches, also mid-review",

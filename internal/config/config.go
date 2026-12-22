@@ -33,6 +33,7 @@ type Config struct {
 	Spend       string        // where 24h usage and agent usage come from: SpendOmp, SpendClaudeCode or SpendNone
 	MaxAgents   int           // watchers and the review queue start no agent while cutie's own agents number this many; 0: no cap
 	Autopilot   bool          // reviews.autopilot: m may switch a PR you review to autopilot, which posts without asking
+	Priority    []string      // reviews.priority: GitHub users whose PRs you review go first in the review queue and the Review tab
 	UpdateCheck bool          // updates.check: look up upstream cutie's latest release at start and every 12 hours
 	File        string        // the config file that was read; "" when there was none
 	HasOmp      bool          // omp is installed, so Claude usage and costs can be shown
@@ -107,7 +108,8 @@ type fileSettings struct {
 		MaxRunning *int `toml:"max_running"`
 	} `toml:"agents"`
 	Reviews struct {
-		Autopilot *bool `toml:"autopilot"`
+		Autopilot *bool    `toml:"autopilot"`
+		Priority  []string `toml:"priority"`
 	} `toml:"reviews"`
 	Updates struct {
 		Check *bool `toml:"check"`
@@ -242,6 +244,7 @@ func (c *Config) loadFile() error {
 		{"github.include_owners", f.GitHub.IncludeOwners, ownerName, "GitHub user or org names", &c.Owners},
 		{"github.exclude_owners", f.GitHub.ExcludeOwners, ownerName, "GitHub user or org names", &c.NotOwners},
 		{"github.exclude_repos", f.GitHub.ExcludeRepos, repoName, "repos written owner/name", &c.NotRepos},
+		{"reviews.priority", f.Reviews.Priority, ownerName, "GitHub user names", &c.Priority},
 	} {
 		for _, v := range list.values {
 			if !list.valid.MatchString(v) {

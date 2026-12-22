@@ -39,3 +39,23 @@ func TestDemosAllowAutopilot(t *testing.T) {
 		t.Fatal("CUTIE_DEMO=herdr")
 	}
 }
+
+// reviews.priority names the people whose PRs you review go first; none by default.
+func TestPriorityPeople(t *testing.T) {
+	fresh(t)
+	if c, err := Load(); err != nil || len(c.Priority) != 0 {
+		t.Fatalf("default: %v %v", c.Priority, err)
+	}
+	writeConfig(t, "[reviews]\npriority = [\"alice\", \"Bob-2\"]\n")
+	if c, err := Load(); err != nil || strings.Join(c.Priority, ",") != "alice,Bob-2" {
+		t.Fatalf("listed: %v %v", c.Priority, err)
+	}
+	writeConfig(t, "[reviews]\npriority = [\"@alice\"]\n")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), `reviews.priority entries must be GitHub user names, got "@alice"`) {
+		t.Fatalf("not a user name: %v", err)
+	}
+	writeConfig(t, "[reviews]\npriority = \"alice\"\n")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "priority") {
+		t.Fatalf("not a list: %v", err)
+	}
+}

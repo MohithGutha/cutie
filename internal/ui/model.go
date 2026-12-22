@@ -12,6 +12,7 @@ import (
 	"github.com/rohansharmasitoula/cutie/internal/omp"
 	"github.com/rohansharmasitoula/cutie/internal/state"
 	"github.com/rohansharmasitoula/cutie/internal/usage"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -106,7 +107,8 @@ type model struct {
 	limits  []omp.Limit
 	stats   *usage.Stats
 	watches state.Watches
-	queue   state.Queue // review PRs waiting for the running review to finish
+	queue   state.Queue      // review PRs waiting for the running review to finish
+	front   state.QueueFront // queued PRs put first with A
 	// queueAfter is the earliest time the queue may pick its next review.
 	queueAfter time.Time
 	modes      state.Modes // review PR key → "autopilot"; others are copilot
@@ -147,11 +149,11 @@ type model struct {
 	confirmClose string
 }
 
-func newModel(cfg config.Config, ps agents.Prompts, w state.Watches, q state.Queue, md state.Modes, s state.Sizes) model {
+func newModel(cfg config.Config, ps agents.Prompts, w state.Watches, q state.Queue, f state.QueueFront, md state.Modes, s state.Sizes) model {
 	in := textinput.New()
 	in.Prompt = ""
 	m := model{
-		cfg: cfg, prompts: ps, be: newBackend(cfg), watches: w, queue: q, modes: md, sizes: s,
+		cfg: cfg, prompts: ps, be: newBackend(cfg), watches: w, queue: q, front: f, modes: md, sizes: s,
 		inflight: map[string]bool{}, byName: map[string]herdr.Agent{}, collapsed: map[string]bool{},
 		grouped: true, hideBots: true, loading: true, input: in,
 	}
@@ -457,8 +459,17 @@ func (m model) sortPRs(prs []github.PR) {
 		if a.Status.Urgency() != b.Status.Urgency() {
 			return a.Status.Urgency() < b.Status.Urgency()
 		}
+		if pa, pb := m.isPriority(a), m.isPriority(b); pa != pb {
+			return pa
+		}
 		return a.UpdatedAt.After(b.UpdatedAt)
 	})
+}
+
+// isPriority says whether p is a PR you review opened by someone in reviews.priority.
+// GitHub user names ignore case.
+func (m model) isPriority(p github.PR) bool {
+	return !p.Mine && slices.ContainsFunc(m.cfg.Priority, func(name string) bool { return strings.EqualFold(name, p.Author) })
 }
 
 // longLived are shared branches that release PRs come from; PRs targeting them are
@@ -740,8 +751,9 @@ func (m *model) runWatchers() []tea.Cmd {
 		if !p.Mine {
 			if m.queuePos(p.Key()) == 0 {
 				m.queue = append(m.queue, p.Key())
-				m.save("review queue", m.queue.Save, "")
-				m.addEvents(Event{time.Now(), EventInfo, fmt.Sprintf("watcher queued %s (%d in queue)", ref(p), len(m.queue))})
+				m.orderQueue()
+				m.saveQueue("")
+				m.addEvents(Event{time.Now(), EventInfo, fmt.Sprintf("watcher queued %s (%s)", ref(p), m.queuedNote(p))})
 			}
 			queued++
 			m.watches[p.Key()] = agents.Baseline(p)
@@ -874,10 +886,11 @@ func (m *model) runQueue() tea.Cmd {
 	}
 	// Save the queue as it is on return: a deferred m.queue.Save would bind the queue
 	// before the loop takes the started PR off it.
-	defer func() { m.save("review queue", m.queue.Save, "") }()
+	defer m.saveQueue("")
 	for len(m.queue) > 0 {
 		key := m.queue[0]
 		m.queue = m.queue[1:]
+		delete(m.front, key)
 		p, ok := byKey[key]
 		if !ok {
 			m.addEvents(Event{time.Now(), EventInfo, key + " left the review queue: merged or closed"})
@@ -909,31 +922,113 @@ func (m *model) runQueue() tea.Cmd {
 	return nil
 }
 
-// toggleQueue adds the selected review PR to the end of the review queue, or takes it out.
+// toggleQueue adds the selected review PR to the review queue, or takes it out. It joins
+// at the end, or, when its author is in reviews.priority, behind the priority PRs.
 func (m model) toggleQueue() model {
-	it := m.selectedItem()
-	if it == nil || it.header {
+	p, ok := m.selectedReview()
+	if !ok {
 		return m
 	}
-	if it.pr == nil || it.pr.Mine {
-		m.setStatus("the queue is for PRs you review; enter starts an agent here", false)
-		return m
-	}
-	p := *it.pr
 	for i, k := range m.queue {
 		if k == p.Key() {
 			m.queue = append(m.queue[:i:i], m.queue[i+1:]...)
-			m.save("review queue", m.queue.Save, fmt.Sprintf("took #%d out of the review queue", p.Number))
+			delete(m.front, k)
+			m.saveQueue(fmt.Sprintf("took #%d out of the review queue", p.Number))
 			return m
 		}
 	}
-	if !p.Status.Actionable() {
-		m.setStatus(fmt.Sprintf("#%d is %s: nothing for an agent to do", p.Number, p.Status.Label()), false)
+	if !m.actionable(p) {
 		return m
 	}
 	m.queue = append(m.queue, p.Key())
-	m.save("review queue", m.queue.Save, fmt.Sprintf("queued #%d for review (%d in queue)", p.Number, len(m.queue)))
+	m.orderQueue()
+	m.saveQueue(fmt.Sprintf("queued #%d for review (%s)", p.Number, m.queuedNote(p)))
 	return m
+}
+
+// queueFirst puts the selected review PR first in the review queue, queued or not. It
+// stays ahead of priority PRs queued later; a takes it out.
+func (m model) queueFirst() model {
+	p, ok := m.selectedReview()
+	if !ok || !m.actionable(p) {
+		return m
+	}
+	q := state.Queue{p.Key()}
+	for _, k := range m.queue {
+		if k != p.Key() {
+			q = append(q, k)
+		}
+	}
+	m.queue = q
+	m.front[p.Key()] = true
+	m.saveQueue(fmt.Sprintf("put #%d first in the review queue (%d in queue)", p.Number, len(m.queue)))
+	return m
+}
+
+// selectedReview is the selected row's PR when it is one you review. On your own PRs and
+// issues it says the queue is not for them; on a repo row, or no row, it does nothing.
+func (m *model) selectedReview() (github.PR, bool) {
+	it := m.selectedItem()
+	if it == nil || it.header {
+		return github.PR{}, false
+	}
+	if it.pr == nil || it.pr.Mine {
+		m.setStatus("the queue is for PRs you review; enter starts an agent here", false)
+		return github.PR{}, false
+	}
+	return *it.pr, true
+}
+
+// actionable says whether p has work for a review agent, and says so when it has none.
+func (m *model) actionable(p github.PR) bool {
+	if !p.Status.Actionable() {
+		m.setStatus(fmt.Sprintf("#%d is %s: nothing for an agent to do", p.Number, p.Status.Label()), false)
+	}
+	return p.Status.Actionable()
+}
+
+// orderQueue puts the review queue in order: PRs put first with A, then PRs by people in
+// reviews.priority, then the rest, each group in the order it joined. It first drops
+// front marks whose PR has left the queue. It says whether anything changed.
+func (m *model) orderQueue() bool {
+	changed := false
+	for k := range m.front {
+		if !slices.Contains(m.queue, k) {
+			delete(m.front, k)
+			changed = true
+		}
+	}
+	byKey := map[string]github.PR{}
+	for _, p := range m.review {
+		byKey[p.Key()] = p
+	}
+	rank := func(key string) int {
+		switch {
+		case m.front[key]:
+			return 0
+		case m.isPriority(byKey[key]):
+			return 1
+		}
+		return 2
+	}
+	before := slices.Clone(m.queue)
+	sort.SliceStable(m.queue, func(i, j int) bool { return rank(m.queue[i]) < rank(m.queue[j]) })
+	return changed || !slices.Equal(before, m.queue)
+}
+
+// queuedNote says where p, just queued, stands: its place when its author is in
+// reviews.priority, since it may join ahead of others; else the queue length, as it
+// joined at the end.
+func (m model) queuedNote(p github.PR) string {
+	if m.isPriority(p) {
+		return fmt.Sprintf("★ place %d of %d", m.queuePos(p.Key()), len(m.queue))
+	}
+	return fmt.Sprintf("%d in queue", len(m.queue))
+}
+
+// saveQueue writes the review queue and its front marks; ok is the status on success.
+func (m *model) saveQueue(ok string) {
+	m.save("review queue", func() error { return errors.Join(m.queue.Save(), m.front.Save()) }, ok)
 }
 
 // queuePos is the PR's 1-based place in the review queue, or 0 when it is not queued.
@@ -1079,6 +1174,9 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 		}
 		m.refreshed = time.Now()
 		m.pruneModes()
+		if m.orderQueue() { // reviews.priority may have changed since the queue was saved
+			m.saveQueue("")
+		}
 		// The list refreshes every minute; watchers act at most every watchGap, so
 		// agents are woken once per batch of feedback instead of per comment.
 		if m.agents != nil && time.Since(m.watchedAt) >= m.cfg.WatchGap {
@@ -1347,6 +1445,8 @@ func (m model) updateKey(msg tea.KeyMsg) (model, tea.Cmd) {
 		return m.toggleMode()
 	case "a":
 		m = m.toggleQueue()
+	case "A":
+		m = m.queueFirst()
 	case "o":
 		if w, ok := m.selectedWork(); ok {
 			if err := m.be.Open(w.url); err != nil {
@@ -1416,7 +1516,7 @@ func (m model) updateKey(msg tea.KeyMsg) (model, tea.Cmd) {
 var newProgram = tea.NewProgram
 
 // Run shows the dashboard until the user quits.
-func Run(cfg config.Config, ps agents.Prompts, w state.Watches, q state.Queue, md state.Modes, s state.Sizes) error {
-	_, err := newProgram(newModel(cfg, ps, w, q, md, s), tea.WithAltScreen(), tea.WithMouseCellMotion()).Run()
+func Run(cfg config.Config, ps agents.Prompts, w state.Watches, q state.Queue, f state.QueueFront, md state.Modes, s state.Sizes) error {
+	_, err := newProgram(newModel(cfg, ps, w, q, f, md, s), tea.WithAltScreen(), tea.WithMouseCellMotion()).Run()
 	return err
 }
