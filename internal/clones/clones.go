@@ -4,6 +4,7 @@ package clones
 import (
 	"bufio"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -15,7 +16,8 @@ import (
 // Find returns the clone of repo ("owner/name") and the folder it was found in.
 //
 // Each folder is searched in order: the folder itself, its folders, then one level
-// below those. A clone whose git remotes include repo wins. Failing that, a clone named
+// below those. A clone whose git remotes include repo wins, the best ranked (see rank) if
+// there are several, the first in search order on a tie. Failing that, a clone named
 // after the repo is used only when it has no remotes at all. A plain folder (not a git
 // clone) or a same-named clone of someone else's repo is never opened by mistake.
 func Find(folders []config.Folder, repo string) (string, config.Folder, error) {
@@ -25,24 +27,27 @@ func Find(folders []config.Folder, repo string) (string, config.Folder, error) {
 		dir     string
 		folder  config.Folder
 		isClone bool
-		repos   []string // owner/name of every remote, lowercased
+		remotes []remote
 	}
 	var all []candidate
 	for _, f := range folders {
 		for _, dir := range candidates(f.Path) {
-			repos, isClone := remotes(dir)
-			all = append(all, candidate{dir, f, isClone, repos})
+			found, isClone := remotes(dir)
+			all = append(all, candidate{dir, f, isClone, found})
 		}
 	}
+	var best candidate
+	bestRank := -1
 	for _, c := range all {
-		for _, r := range c.repos {
-			if r == want {
-				return c.dir, c.folder, nil
-			}
+		if r := rank(c.dir, c.remotes, want, name); r > bestRank {
+			best, bestRank = c, r
 		}
 	}
+	if bestRank >= 0 {
+		return best.dir, best.folder, nil
+	}
 	for _, c := range all {
-		if filepath.Base(c.dir) == name && c.isClone && len(c.repos) == 0 {
+		if filepath.Base(c.dir) == name && c.isClone && len(c.remotes) == 0 {
 			return c.dir, c.folder, nil
 		}
 	}
@@ -54,8 +59,40 @@ func Find(folders []config.Folder, repo string) (string, config.Folder, error) {
 		repo, strings.Join(paths, ", "))
 }
 
+// rank scores the clone at dir as a clone of want, or -1 when no remote of it is want.
+// Each rule outweighs all the ones after it: .git is a folder (a worktree or submodule
+// has a file), origin is want, dir is named after the repo, a remote of want is on the
+// host gh reads: $GH_HOST, or github.com when it is unset.
+func rank(dir string, remotes []remote, want, name string) int {
+	matched, origin, onHost := false, false, false
+	ghHost := os.Getenv("GH_HOST")
+	if ghHost == "" {
+		ghHost = "github.com"
+	}
+	for _, r := range remotes {
+		if r.repo != want {
+			continue
+		}
+		matched = true
+		origin = origin || r.name == "origin"
+		onHost = onHost || strings.EqualFold(r.host, ghHost)
+	}
+	if !matched {
+		return -1
+	}
+	info, err := os.Stat(filepath.Join(dir, ".git"))
+	score := 0
+	for _, ok := range []bool{err == nil && info.IsDir(), origin, strings.EqualFold(filepath.Base(dir), name), onHost} {
+		score *= 2
+		if ok {
+			score++
+		}
+	}
+	return score
+}
+
 // candidates is root, then its folders, then their folders, each level sorted. Hidden
-// folders are skipped.
+// folders are skipped, and links to folders are followed.
 func candidates(root string) []string {
 	out := []string{root}
 	level := []string{root}
@@ -78,37 +115,56 @@ func subdirs(dir string) []string {
 	}
 	var out []string
 	for _, e := range entries {
-		if e.IsDir() && !strings.HasPrefix(e.Name(), ".") {
-			out = append(out, filepath.Join(dir, e.Name()))
+		if strings.HasPrefix(e.Name(), ".") {
+			continue
+		}
+		path := filepath.Join(dir, e.Name())
+		isDir := e.IsDir()
+		if e.Type()&fs.ModeSymlink != 0 {
+			// A link back up the tree cannot recurse: candidates stops two levels down.
+			info, err := os.Stat(path)
+			isDir = err == nil && info.IsDir()
+		}
+		if isDir {
+			out = append(out, path)
 		}
 	}
 	return out
 }
 
-// remotes lists the owner/name of every remote of the clone at dir, lowercased, and
+type remote struct {
+	name string // as in [remote "name"]
+	repo string // owner/name, lowercased
+	host string
+}
+
+// remotes lists the remotes of the clone at dir whose URL RepoOf understands, and
 // whether dir is a git clone at all.
-func remotes(dir string) (repos []string, isClone bool) {
+func remotes(dir string) (found []remote, isClone bool) {
 	f, err := os.Open(gitConfig(dir))
 	if err != nil {
 		return nil, false
 	}
 	defer f.Close()
+	section := "" // the name of the [remote] section being read
 	inRemote := false
 	sc := bufio.NewScanner(f)
 	for sc.Scan() {
 		line := strings.TrimSpace(sc.Text())
 		if strings.HasPrefix(line, "[") {
-			inRemote = strings.HasPrefix(line, `[remote "`)
+			section, inRemote = strings.CutPrefix(line, `[remote "`)
+			section, _, _ = strings.Cut(section, `"`)
 			continue
 		}
 		key, value, ok := strings.Cut(line, "=")
 		if inRemote && ok && strings.TrimSpace(key) == "url" {
-			if r := RepoOf(strings.TrimSpace(value)); r != "" {
-				repos = append(repos, r)
+			url := strings.TrimSpace(value)
+			if r := RepoOf(url); r != "" {
+				found = append(found, remote{section, r, hostOf(url)})
 			}
 		}
 	}
-	return repos, true
+	return found, true
 }
 
 // gitConfig is the config file of the clone at dir. In a worktree or submodule .git
@@ -155,4 +211,16 @@ func RepoOf(url string) string {
 		return ""
 	}
 	return strings.ToLower(parts[len(parts)-2] + "/" + parts[len(parts)-1])
+}
+
+// hostOf is the host of a remote URL that RepoOf understands, without user or port.
+func hostOf(url string) string {
+	_, rest, hasScheme := strings.Cut(url, "://")
+	if !hasScheme {
+		rest = url
+	}
+	host, _, _ := strings.Cut(rest, "/")
+	host = host[strings.LastIndex(host, "@")+1:]
+	host, _, _ = strings.Cut(host, ":")
+	return host
 }

@@ -32,7 +32,16 @@ func TestRepoOf(t *testing.T) {
 	}
 }
 
+func repos(dir string) (out []string) {
+	found, _ := remotes(dir)
+	for _, r := range found {
+		out = append(out, r.repo)
+	}
+	return out
+}
+
 // clone makes dir a git clone with the given remote URLs (none: a clone without remotes).
+// The first remote is origin.
 func clone(t *testing.T, dir string, urls ...string) string {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Join(dir, ".git"), 0o755); err != nil {
@@ -40,7 +49,11 @@ func clone(t *testing.T, dir string, urls ...string) string {
 	}
 	cfg := "[core]\n\tbare = false\n[branch \"main\"]\n\tremote = origin\n"
 	for i, u := range urls {
-		cfg += "[remote \"r" + string(rune('0'+i)) + "\"]\n\turl = " + u + "\n\tfetch = +refs/heads/*:refs/remotes/r/*\n"
+		name := "origin"
+		if i > 0 {
+			name = "r" + string(rune('0'+i))
+		}
+		cfg += "[remote \"" + name + "\"]\n\turl = " + u + "\n\tfetch = +refs/heads/*:refs/remotes/r/*\n"
 	}
 	cfg += "[submodule \"x\"]\n\turl = https://github.com/not/a-remote\nnot a key value line\n"
 	if err := os.WriteFile(filepath.Join(dir, ".git", "config"), []byte(cfg), 0o644); err != nil {
@@ -80,6 +93,15 @@ func TestARemoteMatchBeatsAFolderName(t *testing.T) {
 	}
 }
 
+func TestARemoteMatchInALaterFolderBeatsAFolderName(t *testing.T) {
+	first, second := t.TempDir(), t.TempDir()
+	clone(t, filepath.Join(first, "api"))
+	match := clone(t, filepath.Join(second, "service"), "https://github.com/acme/api")
+	if d, f := find(t, dirs(first, second), "acme/api"); d != match || f.Path != second {
+		t.Fatalf("got %q in %q", d, f.Path)
+	}
+}
+
 func TestANameMatchNeedsAFolderWithoutRemotes(t *testing.T) {
 	root := t.TempDir()
 	clone(t, filepath.Join(root, "docs"), "https://github.com/work-org/docs")
@@ -94,8 +116,8 @@ func TestANameMatchNeedsAFolderWithoutRemotes(t *testing.T) {
 	if _, _, err := Find(dirs(root), "acme/api"); err == nil {
 		t.Fatal("a plain folder named after the repo is not a clone and is never used")
 	}
-	if repos, isClone := remotes(plain); repos != nil || isClone {
-		t.Fatalf("a plain folder: %q %v", repos, isClone)
+	if found, isClone := remotes(plain); found != nil || isClone {
+		t.Fatalf("a plain folder: %v %v", found, isClone)
 	}
 	bare := clone(t, filepath.Join(root, "tool"))
 	if d, _ := find(t, dirs(root), "acme/tool"); d != bare {
@@ -103,14 +125,15 @@ func TestANameMatchNeedsAFolderWithoutRemotes(t *testing.T) {
 	}
 }
 
+// Every clone here ranks the same, so only the search order decides.
 func TestSearchOrder(t *testing.T) {
-	first, second := t.TempDir(), t.TempDir()
+	first, second := filepath.Join(t.TempDir(), "api"), t.TempDir()
 	clone(t, filepath.Join(second, "api"), "https://github.com/acme/api")
 	nested := clone(t, filepath.Join(first, "z-org", "api"), "https://github.com/acme/api")
 	if d, f := find(t, dirs(first, second), "acme/api"); d != nested || f.Path != first {
 		t.Fatalf("the first folder wins: %q", d)
 	}
-	direct := clone(t, filepath.Join(first, "zz-api"), "https://github.com/acme/api")
+	direct := clone(t, filepath.Join(first, "api"), "https://github.com/acme/api")
 	if d, _ := find(t, dirs(first, second), "acme/api"); d != direct {
 		t.Fatalf("a folder's own children come before the level below: %q", d)
 	}
@@ -147,10 +170,10 @@ func TestWorktreeAndSubmodule(t *testing.T) {
 	os.WriteFile(filepath.Join(modGit, "config"), []byte("[remote \"origin\"]\n\turl = https://github.com/acme/lib\n"), 0o644)
 	os.WriteFile(filepath.Join(sub, ".git"), []byte("gitdir: ../.git/modules/lib\n"), 0o644)
 
-	if got, _ := remotes(wt); len(got) != 1 || got[0] != "acme/api" {
+	if got := repos(wt); len(got) != 1 || got[0] != "acme/api" {
 		t.Fatalf("a worktree reads its main repository's config: %q", got)
 	}
-	if got, _ := remotes(sub); len(got) != 1 || got[0] != "acme/lib" {
+	if got := repos(sub); len(got) != 1 || got[0] != "acme/lib" {
 		t.Fatalf("a submodule reads its own git folder, relative to the clone: %q", got)
 	}
 	if d, _ := find(t, dirs(root), "acme/lib"); d != sub {
@@ -162,7 +185,7 @@ func TestWorktreeAndSubmodule(t *testing.T) {
 	os.MkdirAll(absGit, 0o755)
 	os.WriteFile(filepath.Join(absGit, "commondir"), []byte(filepath.Join(main, ".git")), 0o644)
 	os.WriteFile(filepath.Join(absCommon, ".git"), []byte("gitdir: "+absGit), 0o644)
-	if got, _ := remotes(absCommon); len(got) != 1 || got[0] != "acme/api" {
+	if got := repos(absCommon); len(got) != 1 || got[0] != "acme/api" {
 		t.Fatalf("an absolute commondir works too: %q", got)
 	}
 }
@@ -176,5 +199,144 @@ func TestHiddenFoldersAndDepthAreNotSearched(t *testing.T) {
 	}
 	if _, _, err := Find(dirs(filepath.Join(root, "missing")), "acme/api"); err == nil {
 		t.Fatal("a missing folder finds nothing")
+	}
+}
+
+// worktree makes dir a linked worktree of the clone at main.
+func worktree(t *testing.T, main, dir string) {
+	t.Helper()
+	gitDir := filepath.Join(main, ".git", "worktrees", filepath.Base(dir))
+	for _, d := range []string{gitDir, dir} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(gitDir, "commondir"), []byte("../..\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".git"), []byte("gitdir: "+gitDir+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestTheMainCloneWinsOverAWorktreeForkOrMirror(t *testing.T) {
+	t.Setenv("GH_HOST", "")
+	t.Run("worktree", func(t *testing.T) {
+		root := t.TempDir()
+		main := clone(t, filepath.Join(root, "app"), "https://github.com/acme/app")
+		worktree(t, main, filepath.Join(root, "aaa-fix"))
+		if d, _ := find(t, dirs(root), "acme/app"); d != main {
+			t.Fatalf("got %q", d)
+		}
+	})
+	t.Run("fork", func(t *testing.T) {
+		root := t.TempDir()
+		clone(t, filepath.Join(root, "aaa-myfork"), "git@github.com:me/lib.git", "git@github.com:acme/lib.git")
+		main := clone(t, filepath.Join(root, "lib"), "git@github.com:acme/lib.git")
+		if d, _ := find(t, dirs(root), "acme/lib"); d != main {
+			t.Fatalf("got %q", d)
+		}
+	})
+	t.Run("mirror", func(t *testing.T) {
+		root := t.TempDir()
+		clone(t, filepath.Join(root, "a-gitlab-mirror"), "https://gitlab.com/acme/api")
+		main := clone(t, filepath.Join(root, "api"), "https://github.com/acme/api")
+		if d, _ := find(t, dirs(root), "acme/api"); d != main {
+			t.Fatalf("got %q", d)
+		}
+	})
+}
+
+// Each case has two clones of acme/api. "better" wins on one rule although "other",
+// which sorts first, wins on every rule below it.
+func TestRankingOfRemoteMatches(t *testing.T) {
+	const (
+		hub    = "https://github.com/acme/api"
+		mirror = "https://gitlab.com/acme/api"
+		own    = "https://github.com/me/api"
+	)
+	t.Run("a .git folder beats origin, name and host", func(t *testing.T) {
+		t.Setenv("GH_HOST", "")
+		root := t.TempDir()
+		main := clone(t, filepath.Join(t.TempDir(), "main"), hub)
+		worktree(t, main, filepath.Join(root, "a", "api"))
+		better := clone(t, filepath.Join(root, "b", "kept"), own, mirror)
+		if d, _ := find(t, dirs(root), "acme/api"); d != better {
+			t.Fatalf("got %q", d)
+		}
+	})
+	cases := []struct {
+		rule                  string
+		otherDir, betterDir   string
+		otherURLs, betterURLs []string
+	}{
+		{"origin beats name and host", "a/api", "b/kept", []string{own, hub}, []string{mirror, mirror}},
+		{"name beats host", "a/copy", "b/API", []string{hub}, []string{mirror}},
+		{"github.com beats another host", "a/api", "b/api", []string{mirror}, []string{hub}},
+		{"an scp remote on github.com counts", "a/api", "b/api", []string{"git@gitlab.com:acme/api"}, []string{"git@GitHub.com:acme/api"}},
+		{"any matching remote's host counts", "a/api", "b/api", []string{mirror}, []string{mirror, "ssh://git@github.com:22/acme/api", mirror}},
+	}
+	for _, c := range cases {
+		t.Run(c.rule, func(t *testing.T) {
+			t.Setenv("GH_HOST", "")
+			root := t.TempDir()
+			clone(t, filepath.Join(root, c.otherDir), c.otherURLs...)
+			better := clone(t, filepath.Join(root, c.betterDir), c.betterURLs...)
+			if d, _ := find(t, dirs(root), "acme/api"); d != better {
+				t.Fatalf("got %q", d)
+			}
+		})
+	}
+	t.Run("GH_HOST counts like github.com", func(t *testing.T) {
+		t.Setenv("GH_HOST", "ghe.example.com")
+		root := t.TempDir()
+		clone(t, filepath.Join(root, "a", "api"), mirror)
+		better := clone(t, filepath.Join(root, "b", "api"), "https://user@ghe.example.com/acme/api")
+		if d, _ := find(t, dirs(root), "acme/api"); d != better {
+			t.Fatalf("got %q", d)
+		}
+	})
+	// gh reads only GH_HOST when it is set, so a github.com clone is another repo's.
+	t.Run("GH_HOST replaces github.com", func(t *testing.T) {
+		t.Setenv("GH_HOST", "ghe.example.com")
+		root := t.TempDir()
+		clone(t, filepath.Join(root, "a", "api"), hub)
+		better := clone(t, filepath.Join(root, "b", "api"), "git@ghe.example.com:acme/api")
+		if d, _ := find(t, dirs(root), "acme/api"); d != better {
+			t.Fatalf("got %q", d)
+		}
+	})
+	t.Run("a remote with no host is on no host", func(t *testing.T) {
+		t.Setenv("GH_HOST", "")
+		root := t.TempDir()
+		clone(t, filepath.Join(root, "a", "api"), "file:///srv/mirror/acme/api.git")
+		better := clone(t, filepath.Join(root, "b", "api"), hub)
+		if d, _ := find(t, dirs(root), "acme/api"); d != better {
+			t.Fatalf("got %q", d)
+		}
+	})
+}
+
+func TestSymlinkedClonesAndOrgFoldersAreFound(t *testing.T) {
+	root, elsewhere := t.TempDir(), t.TempDir()
+	clone(t, filepath.Join(elsewhere, "s"), "https://github.com/acme/s")
+	clone(t, filepath.Join(elsewhere, "org", "api"), "https://github.com/acme/api")
+	link := func(target, name string) {
+		if err := os.Symlink(target, filepath.Join(root, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link(filepath.Join(elsewhere, "s"), "s")
+	link(filepath.Join(elsewhere, "org"), "acme")
+	link(filepath.Join(elsewhere, "gone"), "dangling")
+	link(filepath.Join(elsewhere, "s"), ".hidden")
+
+	for repo, want := range map[string]string{"acme/s": "s", "acme/api": filepath.Join("acme", "api")} {
+		if d, _ := find(t, dirs(root), repo); d != filepath.Join(root, want) {
+			t.Errorf("%s: got %q", repo, d)
+		}
+	}
+	if got := subdirs(root); len(got) != 2 {
+		t.Fatalf("a dangling or hidden link is not a folder to search: %q", got)
 	}
 }

@@ -222,18 +222,18 @@ func TestAgentMessages(t *testing.T) {
 
 	m = cursorTo(t, m, isPR(1))
 	fb.tail = []string{"editing a.go"}
-	m = feed(t, m, agentsMsg{agents: []herdr.Agent{{Name: "fix-acme-api-1", Status: "working", PaneID: "p1"}, {PaneID: "p2", Status: "idle"}}})
-	if len(m.byName) != 1 || m.tailFor != "fix-acme-api-1" || m.tail[0] != "editing a.go" || len(m.events) != 0 {
+	m = feed(t, m, agentsMsg{agents: []herdr.Agent{{Name: "fix-acme_api-1", Status: "working", PaneID: "p1"}, {PaneID: "p2", Status: "idle"}}})
+	if len(m.byName) != 1 || m.tailFor != "fix-acme_api-1" || m.tail[0] != "editing a.go" || len(m.events) != 0 {
 		t.Fatalf("byName %v tail %q for %q", m.byName, m.tail, m.tailFor)
 	}
 
-	m = feed(t, m, agentsMsg{agents: []herdr.Agent{{Name: "fix-acme-api-1", Status: "blocked", PaneID: "p1"}}})
-	if len(fb.notified) != 1 || fb.notified[0] != "cutie: agent needs you" || m.events[0].Text != "fix-acme-api-1 is waiting for you" {
+	m = feed(t, m, agentsMsg{agents: []herdr.Agent{{Name: "fix-acme_api-1", Status: "blocked", PaneID: "p1"}}})
+	if len(fb.notified) != 1 || fb.notified[0] != "cutie: agent needs you" || m.events[0].Text != "fix-acme_api-1 is waiting for you" {
 		t.Fatalf("notified %q events %+v", fb.notified, m.events)
 	}
 
 	fb.tailErr = errors.New("pane gone")
-	m = feed(t, m, agentsMsg{agents: []herdr.Agent{{Name: "fix-acme-api-1", Status: "blocked", PaneID: "p1"}}})
+	m = feed(t, m, agentsMsg{agents: []herdr.Agent{{Name: "fix-acme_api-1", Status: "blocked", PaneID: "p1"}}})
 	if m.tail[0] != "pane gone" {
 		t.Fatalf("a tail error is shown as the tail: %q", m.tail)
 	}
@@ -371,7 +371,7 @@ func TestWheelAndClicks(t *testing.T) {
 		t.Fatal("the first click selects")
 	}
 	m = feed(t, m, click(2, rowY(m, row)))
-	if len(fb.starts) != 1 || fb.starts[0].agent != "fix-acme-api-1" {
+	if len(fb.starts) != 1 || fb.starts[0].agent != "fix-acme_api-1" {
 		t.Fatalf("a click on the selected row starts its agent: %+v", fb.starts)
 	}
 
@@ -472,17 +472,20 @@ func TestEnter(t *testing.T) {
 		t.Fatalf("status %q", m.status)
 	}
 
+	// enter is never held by agents.max_running, for a PR or an issue (below).
+	m.cfg.MaxAgents = 1
+	m.byName = map[string]herdr.Agent{"fix-acme_web-9": {Name: "fix-acme_web-9", Status: "idle"}}
 	m = keys(t, cursorTo(t, m, isPR(1)), "enter")
-	if len(fb.starts) != 1 || m.status != "started fix-acme-api-1" {
+	if len(fb.starts) != 1 || m.status != "started fix-acme_api-1" {
 		t.Fatalf("starts %+v status %q", fb.starts, m.status)
 	}
 	m.inflight[m.mine[0].Key()] = true
-	if m = keys(t, m, "enter"); m.status != "fix-acme-api-1 is already starting" {
+	if m = keys(t, m, "enter"); m.status != "fix-acme_api-1 is already starting" {
 		t.Fatalf("status %q", m.status)
 	}
 
-	m.byName = map[string]herdr.Agent{"fix-acme-api-1": {Name: "fix-acme-api-1", Status: "idle", PaneID: "p1"}}
-	if m = keys(t, m, "enter"); len(fb.focused) != 1 || m.status != "jumped to fix-acme-api-1" {
+	m.byName = map[string]herdr.Agent{"fix-acme_api-1": {Name: "fix-acme_api-1", Status: "idle", PaneID: "p1"}}
+	if m = keys(t, m, "enter"); len(fb.focused) != 1 || m.status != "jumped to fix-acme_api-1" {
 		t.Fatalf("focused %q status %q", fb.focused, m.status)
 	}
 	fb.focusErr = errors.New("no such pane")
@@ -492,7 +495,7 @@ func TestEnter(t *testing.T) {
 
 	m = keys(t, m, "3")
 	m = keys(t, cursorTo(t, m, isIssue(3)), "enter")
-	if last := fb.starts[len(fb.starts)-1]; last.tab != "issue #3" || last.agent != "iss-acme-web-3" || !strings.Contains(last.prompt, "issues/3") {
+	if last := fb.starts[len(fb.starts)-1]; last.tab != "issue #3" || last.agent != "iss-acme_web-3" || !strings.Contains(last.prompt, "issues/3") {
 		t.Fatalf("issue start %+v", last)
 	}
 
@@ -618,9 +621,9 @@ func TestPromptInput(t *testing.T) {
 	if m.mode != inputNone || m.status != "#1 has no agent to prompt" {
 		t.Fatalf("status %q", m.status)
 	}
-	m.byName = map[string]herdr.Agent{"fix-acme-api-1": {Name: "fix-acme-api-1", Status: "idle"}}
+	m.byName = map[string]herdr.Agent{"fix-acme_api-1": {Name: "fix-acme_api-1", Status: "idle"}}
 	m = keys(t, m, "p", "h", "i", "enter")
-	if len(fb.prompts) != 1 || fb.prompts[0] != "fix-acme-api-1" || m.status != "sent to fix-acme-api-1" {
+	if len(fb.prompts) != 1 || fb.prompts[0] != "fix-acme_api-1" || m.status != "sent to fix-acme_api-1" {
 		t.Fatalf("prompts %q status %q", fb.prompts, m.status)
 	}
 	m = keys(t, m, "p", "enter")
@@ -687,21 +690,21 @@ func TestCloseAgent(t *testing.T) {
 	if m.status != "#1 has no agent pane to close" || !m.statusErr {
 		t.Fatalf("status %q", m.status)
 	}
-	m.byName = map[string]herdr.Agent{"fix-acme-api-1": {Name: "fix-acme-api-1", Status: "working", PaneID: "p7"}}
+	m.byName = map[string]herdr.Agent{"fix-acme_api-1": {Name: "fix-acme_api-1", Status: "working", PaneID: "p7"}}
 	m.be = fb
 	m = keys(t, m, "x")
-	if !strings.Contains(m.status, "Close fix-acme-api-1's pane (p7)? It is working!") {
+	if !strings.Contains(m.status, "Close fix-acme_api-1's pane (p7)? It is working!") {
 		t.Fatalf("status %q", m.status)
 	}
 	m = keys(t, m, "down")
-	if m.confirmClose != "" || m.status != "kept fix-acme-api-1's pane" {
+	if m.confirmClose != "" || m.status != "kept fix-acme_api-1's pane" {
 		t.Fatalf("another key keeps the pane: %q", m.status)
 	}
 	m = keys(t, cursorTo(t, m, isPR(1)), "x", "x")
-	if len(fb.closed) != 1 || fb.closed[0] != "p7" || m.status != "closed fix-acme-api-1's pane" {
+	if len(fb.closed) != 1 || fb.closed[0] != "p7" || m.status != "closed fix-acme_api-1's pane" {
 		t.Fatalf("closed %q status %q", fb.closed, m.status)
 	}
-	m.byName["fix-acme-api-1"] = herdr.Agent{Name: "fix-acme-api-1", Status: "idle", PaneID: "p7"}
+	m.byName["fix-acme_api-1"] = herdr.Agent{Name: "fix-acme_api-1", Status: "idle", PaneID: "p7"}
 	if m = keys(t, m, "x"); strings.Contains(m.status, "It is") {
 		t.Fatalf("an idle agent needs no warning: %q", m.status)
 	}

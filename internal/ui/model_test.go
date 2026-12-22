@@ -2,8 +2,10 @@ package ui
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -27,9 +29,9 @@ type fakeBackend struct {
 	stats  usage.Stats
 	tail   []string
 
-	tailErr, focusErr, openErr, closeErr error
-	latest                               string // the newest release tag
-	latestErr                            error
+	tailErr, focusErr, openErr, closeErr, promptErr error
+	latest                                          string // the newest release tag
+	latestErr                                       error
 
 	starts   []startCall
 	prompts  []string // agent names prompted
@@ -56,7 +58,7 @@ func (f *fakeBackend) Start(ws, tab, dir, agent, kind, prompt string, args []str
 }
 func (f *fakeBackend) Prompt(agent, text string) error {
 	f.prompts, f.texts = append(f.prompts, agent), append(f.texts, text)
-	return nil
+	return f.promptErr
 }
 func (f *fakeBackend) Notify(title, _ string) error {
 	f.notified = append(f.notified, title)
@@ -118,6 +120,21 @@ func TestCloneForUsesTheFolders(t *testing.T) {
 	}
 }
 
+// The dashboard starts from the saved review queue, A marks and review modes, so they
+// survive a restart and the next save keeps them. The demo shows none of yours.
+func TestNewModelKeepsTheSavedQueueAndModes(t *testing.T) {
+	testutil.Isolate(t)
+	q, front, md := state.Queue{"acme/api#5", "acme/api#6"}, state.QueueFront{"acme/api#6": true}, state.Modes{"acme/api#5": "autopilot"}
+	m := newModel(config.Config{}, agents.Prompts{}, state.Watches{}, q, front, md, state.DefaultSizes())
+	if !slices.Equal(m.queue, q) || !maps.Equal(m.front, front) || !maps.Equal(m.modes, md) {
+		t.Fatalf("queue %v front %v modes %v", m.queue, m.front, m.modes)
+	}
+	m = newModel(config.Config{Demo: true}, agents.Prompts{}, state.Watches{}, q, front, md, state.DefaultSizes())
+	if len(m.queue) != 0 || len(m.modes) != 0 {
+		t.Fatalf("demo: queue %v modes %v", m.queue, m.modes)
+	}
+}
+
 var t0 = time.Date(2026, 11, 1, 10, 0, 0, 0, time.UTC)
 
 // minePR is one of your PRs with feedback newer than its last push.
@@ -149,7 +166,7 @@ func TestWatcherStartsAnAgentWhenNoneIsLive(t *testing.T) {
 		t.Fatalf("starts = %+v", fb.starts)
 	}
 	s := fb.starts[0]
-	if s.ws != "acme/api" || s.tab != "fix #7" || s.dir != dir || s.agent != "fix-acme-api-7" || s.kind != "claude" || !strings.Contains(s.prompt, p.URL) {
+	if s.ws != "acme/api" || s.tab != "fix #7" || s.dir != dir || s.agent != "fix-acme_api-7" || s.kind != "claude" || !strings.Contains(s.prompt, p.URL) {
 		t.Fatalf("start = %+v", s)
 	}
 	if len(fb.notified) != 1 || fb.notified[0] != "cutie: new feedback" {
@@ -174,14 +191,14 @@ func TestWatcherWakesAnIdleAgentAndWaitsForABusyOne(t *testing.T) {
 		m.watches[p.Key()] = ""
 	}
 	m.byName = map[string]herdr.Agent{
-		"fix-acme-api-1": {Name: "fix-acme-api-1", Status: "idle"},
-		"fix-acme-api-2": {Name: "fix-acme-api-2", Status: "working"},
-		"fix-acme-api-3": {Name: "fix-acme-api-3", Status: "blocked"},
+		"fix-acme_api-1": {Name: "fix-acme_api-1", Status: "idle"},
+		"fix-acme_api-2": {Name: "fix-acme_api-2", Status: "working"},
+		"fix-acme_api-3": {Name: "fix-acme_api-3", Status: "blocked"},
 	}
 
 	runCmds(t, &m)
 
-	if len(fb.starts) != 0 || len(fb.prompts) != 1 || fb.prompts[0] != "fix-acme-api-1" {
+	if len(fb.starts) != 0 || len(fb.prompts) != 1 || fb.prompts[0] != "fix-acme_api-1" {
 		t.Fatalf("starts %+v prompts %q", fb.starts, fb.prompts)
 	}
 	if m.watches[busy.Key()] != "" || m.watches[blocked.Key()] != "" {

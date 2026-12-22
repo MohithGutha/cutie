@@ -71,7 +71,7 @@ func TestBuildVersion(t *testing.T) {
 func TestDemoAgentSubcommand(t *testing.T) {
 	ran, code := setup(t)
 	t.Setenv("HERDR_PANE_ID", "")
-	args(t, "demo-agent", "fix-acme-api-418")
+	args(t, "demo-agent", "fix-acme_api-418")
 	if _, errOut := capture(t, main); *ran || *code != 1 || !strings.HasPrefix(errOut, "cutie demo-agent: demo-agent runs in a herdr pane") {
 		t.Fatalf("outside herdr: exit %d %q", *code, errOut)
 	}
@@ -79,7 +79,7 @@ func TestDemoAgentSubcommand(t *testing.T) {
 	ran, code = setup(t)
 	t.Setenv("HERDR_PANE_ID", "p1")
 	h := testutil.NewFake(t, testutil.BinDir(t), "herdr", testutil.Rule{Stdout: `{"result":{}}`})
-	args(t, "demo-agent", "fix-acme-api-418", filepath.Join(t.TempDir(), "missing.prompt"))
+	args(t, "demo-agent", "fix-acme_api-418", filepath.Join(t.TempDir(), "missing.prompt"))
 	if _, errOut := capture(t, main); *code != 1 || !strings.Contains(errOut, "missing.prompt") {
 		t.Fatalf("an unreadable prompt file: exit %d %q", *code, errOut)
 	}
@@ -88,11 +88,11 @@ func TestDemoAgentSubcommand(t *testing.T) {
 	t.Setenv("HERDR_PANE_ID", "p1")
 	h = testutil.NewFake(t, testutil.BinDir(t), "herdr", testutil.Rule{Stdout: `{"result":{}}`})
 	stdin(t, "")
-	args(t, "demo-agent", "fix-acme-api-418")
-	if out, _ := capture(t, main); *ran || *code != -1 || !strings.Contains(out, "fix-acme-api-418") {
+	args(t, "demo-agent", "fix-acme_api-418")
+	if out, _ := capture(t, main); *ran || *code != -1 || !strings.Contains(out, "fix-acme_api-418") {
 		t.Fatalf("finished agent: exit %d %q", *code, out)
 	}
-	if len(h.CallsWith("agent rename p1 fix-acme-api-418")) != 1 || len(h.CallsWith("--state idle")) != 1 {
+	if len(h.CallsWith("agent rename p1 fix-acme_api-418")) != 1 || len(h.CallsWith("--state idle")) != 1 {
 		t.Fatalf("herdr calls %q", h.Calls())
 	}
 }

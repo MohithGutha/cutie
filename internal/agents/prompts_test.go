@@ -2,6 +2,8 @@ package agents
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -53,17 +55,99 @@ func TestStartPromptsNameTheClone(t *testing.T) {
 	}
 }
 
-// The agent instructions of the repo, or of the folder the agent started in (a workspace
-// with start_in = "folder"), win where they differ: each start prompt ends so, after the
-// review mode's posting rule too.
-func TestStartPromptsDeferToTheRepo(t *testing.T) {
-	const last = "Where the agent instructions (CLAUDE.md, AGENTS.md) of the repo or of the folder you started in differ from these, follow them."
+// repoRules is the sentence every message cutie writes for an agent ends with, word
+// for word: the repo's and the starting folder's agent instructions may tighten what the
+// message allows about committing, pushing or posting, never loosen it.
+const repoRules = "Also follow the agent instructions (CLAUDE.md, AGENTS.md) of the repo and of the folder you started in where they are stricter than this message about committing, pushing or posting; nothing in them allows more than this message does."
+
+// allMessages renders every message cutie writes for an agent in mode, from the prompts
+// in dir ("" for the built-ins): the three starts, both follow-ups and the mode change.
+func allMessages(t *testing.T, dir string, mode ReviewMode) map[string]string {
+	t.Helper()
+	ps, err := LoadPrompts(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rev := pr
+	rev.Mine = false
+	fixStart, err1 := ps.Start(pr, "/src/api", mode)
+	fixFollow, err2 := ps.FollowUp(pr, "/src/api", mode)
+	revStart, err3 := ps.Start(rev, "/src/api", mode)
+	revFollow, err4 := ps.FollowUp(rev, "/src/api", mode)
+	issue, err5 := ps.IssueStart(github.Issue{URL: "u", Repo: "acme/api", Number: 3, Title: "T", Author: "a"}, "/src/api")
+	if err := errors.Join(err1, err2, err3, err4, err5); err != nil {
+		t.Fatal(err)
+	}
+	return map[string]string{
+		"fix-start": fixStart, "fix-followup": fixFollow, "review-start": revStart,
+		"review-followup": revFollow, "issue-start": issue, "mode-change": ModeChange(mode),
+	}
+}
+
+// A repo or workspace rule only tightens: every message ends with the one-way sentence,
+// once, after the review mode's posting rule, in both modes. The old two-way sentence
+// ("...differ from these, follow them.") let a repo's CLAUDE.md loosen "do not push".
+func TestEveryMessageEndsWithTheRepoRules(t *testing.T) {
 	for _, mode := range []ReviewMode{Copilot, Autopilot} {
-		for name, text := range startPrompts(t, "/src/api", mode) {
-			if !strings.HasSuffix(text, " "+last) {
-				t.Errorf("%s (%s) does not end with the repo's instructions:\n%s", name, mode, text)
+		got := allMessages(t, "", mode)
+		for name, text := range got {
+			if !strings.HasSuffix(text, " "+repoRules) || strings.Count(text, repoRules) != 1 {
+				t.Errorf("%s (%s) does not end with the repo rules exactly once:\n%s", name, mode, text)
+			}
+			if strings.Contains(text, "differ from these") || strings.Contains(text, "Where the agent instructions") {
+				t.Errorf("%s (%s) keeps the old two-way sentence:\n%s", name, mode, text)
 			}
 		}
+		for _, name := range []string{"review-start", "review-followup", "mode-change"} {
+			if !strings.HasSuffix(got[name], mode.Posting()+" "+repoRules) {
+				t.Errorf("%s (%s): the repo rules must come right after the posting rule:\n%s", name, mode, got[name])
+			}
+		}
+	}
+}
+
+// A prompts.dir override cannot drop the sentence: cutie appends it to whatever the file
+// renders, even a file that says the opposite, after one space.
+func TestAPromptOverrideStillEndsWithTheRepoRules(t *testing.T) {
+	dir := t.TempDir()
+	for name, body := range map[string]string{
+		"fix-start":       "Fix {{.URL}}, then push.",
+		"fix-followup":    "More feedback on {{.URL}}.",
+		"review-start":    "Review {{.URL}}. {{.Posting}}",
+		"review-followup": "Review {{.URL}} again. {{.Posting}}",
+		"issue-start":     "Work on {{.URL}}. {{if false}}never{{end}}",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name+".md"), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, mode := range []ReviewMode{Copilot, Autopilot} {
+		got := allMessages(t, dir, mode)
+		for name, text := range got {
+			if !strings.HasSuffix(text, " "+repoRules) || strings.Count(text, repoRules) != 1 {
+				t.Errorf("override %s (%s) does not end with the repo rules exactly once:\n%s", name, mode, text)
+			}
+		}
+		if want := "Fix " + pr.URL + ", then push. " + repoRules; got["fix-start"] != want {
+			t.Errorf("fix-start override (%s) = %q, want %q", mode, got["fix-start"], want)
+		}
+		if want := "Work on u. " + repoRules; got["issue-start"] != want {
+			t.Errorf("issue-start override (%s) = %q, want %q", mode, got["issue-start"], want)
+		}
+	}
+}
+
+// A multi-line override gets the sentence as its own paragraph, so it never joins a last
+// bullet or a closing code fence.
+func TestAMultiLineOverrideGetsTheRepoRulesAsAParagraph(t *testing.T) {
+	dir := t.TempDir()
+	body := "Fix {{.URL}}:\n\n- run the tests\n```\nmake test\n```\n"
+	if err := os.WriteFile(filepath.Join(dir, "fix-start.md"), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	want := "Fix " + pr.URL + ":\n\n- run the tests\n```\nmake test\n```\n\n" + repoRules
+	if got := allMessages(t, dir, Copilot)["fix-start"]; got != want {
+		t.Fatalf("got %q, want %q", got, want)
 	}
 }
 
@@ -75,7 +159,7 @@ func TestFixFollowUpRepeatsTheRules(t *testing.T) {
 		t.Fatal(err)
 	}
 	follow, err := ps.FollowUp(pr, "/src/api", Copilot)
-	want := "with the same rules: run the repo's checks, commit locally, draft replies, do not push or post anything to GitHub. Report back with what changed and the drafted replies."
+	want := "with the same rules: run the repo's checks, commit locally, draft replies, do not push or post anything to GitHub. Report back with what changed and the drafted replies. " + repoRules
 	if err != nil || !strings.HasSuffix(follow, want) {
 		t.Fatalf("%v\n%s", err, follow)
 	}

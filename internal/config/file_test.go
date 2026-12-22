@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -11,6 +12,13 @@ import (
 	"github.com/rohansharmasitoula/cutie/internal/state"
 	"github.com/rohansharmasitoula/cutie/internal/testutil"
 )
+
+func mkdir(t *testing.T, dir string) {
+	t.Helper()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
 
 // writeConfig puts a config file at cutie's default location and returns its path.
 func writeConfig(t *testing.T, body string) string {
@@ -35,6 +43,7 @@ func fresh(t *testing.T) string {
 
 func TestFileSettingsApply(t *testing.T) {
 	home := fresh(t)
+	mkdir(t, filepath.Join(home, "my-prompts"))
 	path := writeConfig(t, `
 [agent]
 kind = "claude"
@@ -86,6 +95,7 @@ func TestConfigPathFromEnv(t *testing.T) {
 	fresh(t)
 	dir := t.TempDir()
 	path := filepath.Join(dir, "work.toml")
+	mkdir(t, filepath.Join(dir, "prompts"))
 	if err := os.WriteFile(path, []byte("[prompts]\ndir = \"prompts\"\n[agent]\nkind = \"claude\"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -101,7 +111,9 @@ func TestConfigPathFromEnv(t *testing.T) {
 
 func TestPromptsDirForms(t *testing.T) {
 	home := fresh(t)
-	for in, want := range map[string]string{"~": home, "~/p": filepath.Join(home, "p"), "/abs/p": "/abs/p"} {
+	mkdir(t, filepath.Join(home, "p"))
+	abs := t.TempDir()
+	for in, want := range map[string]string{"~": home, "~/p": filepath.Join(home, "p"), abs: abs} {
 		writeConfig(t, "[prompts]\ndir = \""+in+"\"\n")
 		if c, err := Load(); err != nil || c.PromptsDir != want {
 			t.Errorf("dir %q: got %q err %v, want %q", in, c.PromptsDir, err, want)
@@ -172,9 +184,67 @@ func TestHomeFolderInPromptsDirNeedsAHome(t *testing.T) {
 	}
 }
 
-// The example in the repo must stay loadable: every key in it is a real setting.
-func TestExampleConfigLoads(t *testing.T) {
+func TestPromptsDirMustBeAFolder(t *testing.T) {
+	for name, make := range map[string]func(dir string){
+		"missing": func(string) {},
+		"a file": func(dir string) {
+			if err := os.WriteFile(dir, nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		home := fresh(t)
+		dir := filepath.Join(home, "cutie-promts")
+		make(dir)
+		path := writeConfig(t, "[prompts]\ndir = \"~/cutie-promts\"\n")
+		_, err := Load()
+		if err == nil || !strings.HasPrefix(err.Error(), path+": prompts.dir: ") || !strings.Contains(err.Error(), dir) {
+			t.Errorf("%s: err = %v, want %s: prompts.dir: …%s…", name, err, path, dir)
+		}
+	}
+}
+
+func TestTheDefaultPromptsFolderMayBeMissing(t *testing.T) {
 	fresh(t)
+	writeConfig(t, "[prompts]\n")
+	c, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(c.PromptsDir); !os.IsNotExist(err) || c.PromptsDir != filepath.Join(state.Dir(), "prompts") {
+		t.Fatalf("want the default folder, not there: %q %v", c.PromptsDir, err)
+	}
+}
+
+// Enterprise Managed User logins are handle_shortcode.
+func TestUnderscoreInUserAndOrgNames(t *testing.T) {
+	fresh(t)
+	writeConfig(t, `
+[github]
+include_owners = ["jane_acme"]
+exclude_owners = ["bob_acme"]
+exclude_repos = ["jane_acme/old"]
+[reviews]
+priority = ["jane_acme"]
+`)
+	c, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := [][]string{c.Owners, c.NotOwners, c.NotRepos, c.Priority}
+	want := [][]string{{"jane_acme"}, {"bob_acme"}, {"jane_acme/old"}, {"jane_acme"}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
+// README says to copy the example to start, so the copy must behave like no file.
+func TestExampleConfigAsCopiedChangesNothing(t *testing.T) {
+	fresh(t)
+	none, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
 	example, err := filepath.Abs(filepath.Join("..", "..", "config.example.toml"))
 	if err != nil {
 		t.Fatal(err)
@@ -184,7 +254,30 @@ func TestExampleConfigLoads(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.File != example || c.AgentKind != "claude" {
+	if c.File != example {
+		t.Fatalf("File = %q", c.File)
+	}
+	c.File = ""
+	if !reflect.DeepEqual(c, none) {
+		t.Fatalf("got  %+v\nwant %+v", c, none)
+	}
+}
+
+// The commented-out settings must stay real ones: uncomment them all and load.
+func TestExampleConfigExamplesLoad(t *testing.T) {
+	home := fresh(t)
+	b, err := os.ReadFile(filepath.Join("..", "..", "config.example.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mkdir(t, filepath.Join(home, "cutie-prompts"))
+	writeConfig(t, regexp.MustCompile(`(?m)^# ([a-z_]+ = |\[\[)`).ReplaceAllString(string(b), "$1"))
+	c, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.AgentKind != "claude" || c.Spend != SpendClaudeCode || c.PromptsDir != filepath.Join(home, "cutie-prompts") ||
+		len(c.AgentArgs) == 0 || len(c.Owners) == 0 || len(c.NotOwners) == 0 || len(c.NotRepos) == 0 || len(c.Priority) == 0 || len(c.Folders) != 2 {
 		t.Fatalf("%+v", c)
 	}
 }

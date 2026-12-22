@@ -54,7 +54,7 @@ func TestLiveBackendDelegatesToTheCLIs(t *testing.T) {
 	if s, err := be.Stats(); err != nil || s.Cost != 1 {
 		t.Fatalf("stats %+v %v", s, err)
 	}
-	if err := be.Start("api", "fix #1", "/src/api", "fix-acme-api-1", "claude", "go", []string{"--model", "x y"}); err != nil {
+	if err := be.Start("api", "fix #1", "/src/api", "fix-acme_api-1", "claude", "go", []string{"--model", "x y"}); err != nil {
 		t.Fatal(err)
 	}
 	if c := herdr.CallsWith("agent start"); len(c) != 1 || !strings.HasSuffix(strings.Join(c[0], "|"), "--pane|p9|--timeout|60000|--|--model|x y") {
@@ -108,7 +108,7 @@ func TestDemoBackendPretends(t *testing.T) {
 	if s.Login != "you" || len(s.Mine) == 0 || len(as) == 0 || len(l) == 0 || st.Cost == 0 {
 		t.Fatalf("demo data missing: %+v %d %d %+v", s, len(as), len(l), st)
 	}
-	for _, name := range []string{"fix-acme-api-412", "rev-acme-api-409", "iss-acme-api-430"} {
+	for _, name := range []string{"fix-acme_api-412", "rev-acme_api-409", "iss-acme_api-430"} {
 		if tail, _ := be.Tail(name, 5); len(tail) == 0 {
 			t.Errorf("no demo output for %s", name)
 		}
@@ -143,7 +143,7 @@ func TestClaudeCodeUsageSource(t *testing.T) {
 	}
 	os.WriteFile(filepath.Join(logs, "projects", "-src-api", id+".jsonl"), []byte(line), 0o644)
 	testutil.NewFake(t, testutil.BinDir(t), "herdr", testutil.Rule{Match: "agent list", Stdout: `{"result":{"agents":[
-		{"name":"fix-acme-api-1","agent":"claude","pane_id":"p1","agent_session":{"kind":"id","value":"` + id + `"}},
+		{"name":"fix-acme_api-1","agent":"claude","pane_id":"p1","agent_session":{"kind":"id","value":"` + id + `"}},
 		{"name":"b","agent":"claude","pane_id":"p2","agent_session":{"kind":"id","value":"unknown-0000"}},
 		{"name":"c","agent":"omp","pane_id":"p3","agent_session":{"kind":"path","value":"/nope.jsonl"}}]}}`})
 

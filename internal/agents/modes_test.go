@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/rohansharmasitoula/cutie/internal/github"
 )
 
 func TestIsReview(t *testing.T) {
@@ -12,6 +14,23 @@ func TestIsReview(t *testing.T) {
 	rev.Mine = false
 	if !IsReview(Name(rev)) || IsReview(Name(pr)) || IsReview("review-notes") || IsReview("") {
 		t.Fatal("only names cutie gives review agents are reviews")
+	}
+}
+
+// IsOwn tells cutie's fix, review and issue agents from agents you named yourself; the
+// agents.max_running cap counts only these.
+func TestIsOwn(t *testing.T) {
+	rev := pr
+	rev.Mine = false
+	for _, n := range []string{Name(pr), Name(rev), IssueName(github.Issue{Repo: "acme/api", Number: 3})} {
+		if !IsOwn(n) {
+			t.Errorf("%q is cutie's", n)
+		}
+	}
+	for _, n := range []string{"", "fix", "fixer", "review-notes", "issue-7", "cu-acme_api-1", "my-fix-acme_api-1"} {
+		if IsOwn(n) {
+			t.Errorf("%q is not cutie's", n)
+		}
 	}
 }
 
@@ -26,7 +45,7 @@ func TestReviewModesSetThePostingRule(t *testing.T) {
 	if ReviewMode("").Posting() != Copilot.Posting() || ReviewMode("other").Posting() != Copilot.Posting() {
 		t.Fatal("anything but autopilot is copilot")
 	}
-	if got := ModeChange(Autopilot); !strings.HasPrefix(got, "The review mode for this PR changed") || !strings.HasSuffix(got, Autopilot.Posting()) {
+	if got := ModeChange(Autopilot); !strings.HasPrefix(got, "The review mode for this PR changed") || !strings.HasSuffix(got, Autopilot.Posting()+" "+repoRules) {
 		t.Fatalf("mode change = %q", got)
 	}
 
@@ -39,8 +58,8 @@ func TestReviewModesSetThePostingRule(t *testing.T) {
 	for _, mode := range []ReviewMode{Copilot, Autopilot} {
 		start, _ := ps.Start(rev, "", mode)
 		follow, _ := ps.FollowUp(rev, "", mode)
-		// review-start ends with the repo's instructions line, after the rule.
-		if !strings.Contains(start, mode.Posting()) || !strings.HasSuffix(follow, mode.Posting()) {
+		// Both end with the repo rules, which come after the posting rule.
+		if !strings.Contains(start, mode.Posting()) || !strings.HasSuffix(follow, mode.Posting()+" "+repoRules) {
 			t.Errorf("%s: review prompts lack the rule:\n%s\n%s", mode, start, follow)
 		}
 	}

@@ -16,12 +16,14 @@ func TestNamesAndTabLabels(t *testing.T) {
 		got  string
 		want string
 	}{
-		{"mine PR", Name(github.PR{Repo: "acme/api", Number: 412, Mine: true}), "fix-acme-api-412"},
-		{"review PR", Name(github.PR{Repo: "acme/api", Number: 409}), "rev-acme-api-409"},
-		{"issue", IssueName(github.Issue{Repo: "acme/web", Number: 7}), "iss-acme-web-7"},
-		{"same name, other owner", Name(github.PR{Repo: "me/api", Number: 412, Mine: true}), "fix-me-api-412"},
-		{"lowercased, odd characters become one dash", Name(github.PR{Repo: "Acme/My_Repo.JS", Number: 1, Mine: true}), "fix-acme-my-repo-js-1"},
-		{"leading/trailing junk trimmed", Name(github.PR{Repo: "-x/y--", Number: 2}), "rev-x-y-2"},
+		{"mine PR", Name(github.PR{Repo: "acme/api", Number: 412, Mine: true}), "fix-acme_api-412"},
+		{"review PR", Name(github.PR{Repo: "acme/api", Number: 409}), "rev-acme_api-409"},
+		{"issue", IssueName(github.Issue{Repo: "acme/web", Number: 7}), "iss-acme_web-7"},
+		{"same name, other owner", Name(github.PR{Repo: "me/api", Number: 412, Mine: true}), "fix-me_api-412"},
+		{"dashed owner", Name(github.PR{Repo: "acme-labs/api", Number: 5}), "rev-acme-labs_api-5"},
+		{"dashed repo", Name(github.PR{Repo: "acme/labs-api", Number: 5}), "rev-acme_labs-api-5"},
+		{"lowercased, odd characters become one dash", Name(github.PR{Repo: "Acme/My_Repo.JS", Number: 1, Mine: true}), "fix-acme_my-repo-js-1"},
+		{"leading/trailing junk trimmed", Name(github.PR{Repo: "-x/y--", Number: 2}), "rev-x_y-2"},
 		{"mine tab", TabLabel(github.PR{Number: 5, Mine: true}), "fix #5"},
 		{"review tab", TabLabel(github.PR{Number: 5}), "review #5"},
 		{"issue tab", IssueTabLabel(github.Issue{Number: 9}), "issue #9"},
@@ -33,11 +35,27 @@ func TestNamesAndTabLabels(t *testing.T) {
 	}
 }
 
+// The owner and the repo are joined by "_", a character the slugs never hold, so a dash
+// in the owner cannot pass for the boundary: acme-labs/api and acme/labs-api differ.
+func TestTheOwnerRepoBoundaryKeepsNamesApart(t *testing.T) {
+	a, b := github.PR{Repo: "acme-labs/api", Number: 5}, github.PR{Repo: "acme/labs-api", Number: 5}
+	if Name(a) == Name(b) {
+		t.Fatalf("two repos share the review agent %q", Name(a))
+	}
+	a.Mine, b.Mine = true, true
+	if Name(a) == Name(b) {
+		t.Fatalf("two repos share the fix agent %q", Name(a))
+	}
+	if x, y := IssueName(github.Issue{Repo: a.Repo, Number: 5}), IssueName(github.Issue{Repo: b.Repo, Number: 5}); x == y {
+		t.Fatalf("two repos share the issue agent %q", x)
+	}
+}
+
 func TestLongNamesFitHerdrAndStayDistinct(t *testing.T) {
 	a := Name(github.PR{Repo: "acme-industries/customer-portal-service", Number: 12345, Mine: true})
 	b := Name(github.PR{Repo: "acme-industries/customer-portal-web", Number: 12345, Mine: true})
 	for _, n := range []string{a, b} {
-		if len(n) > 32 || !strings.HasPrefix(n, "fix-acme-industries-") || !strings.HasSuffix(n, "-12345") || strings.Contains(n, "--") {
+		if len(n) > 32 || !strings.HasPrefix(n, "fix-acme-industries_") || !strings.HasSuffix(n, "-12345") || strings.Contains(n, "--") {
 			t.Fatalf("%q (%d chars)", n, len(n))
 		}
 	}
@@ -47,9 +65,9 @@ func TestLongNamesFitHerdrAndStayDistinct(t *testing.T) {
 	if a != Name(github.PR{Repo: "Acme-Industries/Customer-Portal-Service", Number: 12345, Mine: true}) {
 		t.Fatal("the hash ignores letter case, like the rest of the name")
 	}
-	// The 21 characters kept of "aaaa…(20)-bbbb…" end on the dash between owner and name.
-	if n := Name(github.PR{Repo: strings.Repeat("a", 20) + "/" + strings.Repeat("b", 20), Number: 1, Mine: true}); len(n) > 32 || strings.Contains(n, "--") {
-		t.Fatalf("a cut that lands on a dash does not leave a double dash: %q", n)
+	// The 21 characters kept of "aaaa…(20)_bbbb…" end on the "_" between owner and name.
+	if n := Name(github.PR{Repo: strings.Repeat("a", 20) + "/" + strings.Repeat("b", 20), Number: 1, Mine: true}); len(n) > 32 || strings.Contains(n, "--") || strings.Contains(n, "_-") {
+		t.Fatalf("a cut that lands on the owner's end leaves no stray separator: %q", n)
 	}
 }
 
@@ -145,7 +163,7 @@ func TestPromptOverrideReplacesOnlyThatPrompt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := ps.Start(pr, "", Copilot); got != "custom acme/api#412 0123456" {
+	if got, _ := ps.Start(pr, "", Copilot); got != "custom acme/api#412 0123456 "+repoRules {
 		t.Fatalf("override = %q", got)
 	}
 	rev := pr
@@ -185,7 +203,7 @@ func TestUnreadablePromptOverride(t *testing.T) {
 
 func TestANameOfExactly32CharactersIsKeptWhole(t *testing.T) {
 	n := Name(github.PR{Repo: "acme/" + strings.Repeat("x", 21), Number: 1, Mine: true})
-	if n != "fix-acme-"+strings.Repeat("x", 21)+"-1" || len(n) != 32 {
+	if n != "fix-acme_"+strings.Repeat("x", 21)+"-1" || len(n) != 32 {
 		t.Fatalf("%q (%d chars)", n, len(n))
 	}
 }

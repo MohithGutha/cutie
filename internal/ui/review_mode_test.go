@@ -45,18 +45,18 @@ func TestModeKey(t *testing.T) {
 	}
 
 	// A live review agent is told at once; one waiting on its own question is not.
-	m.byName = map[string]herdr.Agent{"rev-acme-api-5": {Name: "rev-acme-api-5", Status: "working"}}
+	m.byName = map[string]herdr.Agent{"rev-acme_api-5": {Name: "rev-acme_api-5", Status: "working"}}
 	next, cmd := m.toggleMode()
-	if next.status != "telling rev-acme-api-5: autopilot…" || cmd == nil {
+	if next.status != "telling rev-acme_api-5: autopilot…" || cmd == nil {
 		t.Fatalf("status %q", next.status)
 	}
 	cmd()
-	if len(fb.texts) != 1 || !strings.HasPrefix(fb.texts[0], "The review mode for this PR changed") {
+	if len(fb.texts) != 1 || fb.texts[0] != agents.ModeChange(agents.Autopilot) {
 		t.Fatalf("prompted %q", fb.texts)
 	}
-	m.byName["rev-acme-api-5"] = herdr.Agent{Name: "rev-acme-api-5", Status: "blocked"}
+	m.byName["rev-acme_api-5"] = herdr.Agent{Name: "rev-acme_api-5", Status: "blocked"}
 	next, cmd = next.toggleMode()
-	if cmd != nil || !next.statusErr || next.status != "#5 → copilot, but rev-acme-api-5 is waiting for you: answer it in its pane, then press m twice to tell it" {
+	if cmd != nil || !next.statusErr || next.status != "#5 → copilot, but rev-acme_api-5 is waiting for you: answer it in its pane, then press m twice to tell it" {
 		t.Fatalf("blocked: %q", next.status)
 	}
 
@@ -125,6 +125,10 @@ func TestReleaseNotice(t *testing.T) {
 	m.help = true
 	_, l := m.detail(80)
 	mustHave(t, "help", lines(l), "⬆ upstream cutie v0.3.0 is out: merge it into the fork", "git fetch upstream && git merge upstream/main", "queue a review: agents review one PR at a time")
+	// A fresh clone of the fork has no upstream remote: both places say how to add it.
+	addRemote := "git remote add upstream https://github.com/rohansharmasitoula/cutie"
+	mustHave(t, "activity", eventTexts(m), "git merge upstream/main; with no upstream remote yet, first: "+addRemote)
+	mustHave(t, "help", lines(l), "  with no upstream remote yet, first:\n  "+addRemote)
 
 	// This build is the fork: installing upstream's release would replace it.
 	for _, where := range []string{eventTexts(m), screen(m), lines(l)} {
@@ -188,8 +192,8 @@ func TestQueueAndModeViews(t *testing.T) {
 	}
 	mustHave(t, "agents", lines(m.agentsBody(100)), "⧗ Review queue", "held by the spending guard",
 		"1 api #5", "2 api #6 Second", "3 acme/old#1 (not open)", "… 2 more", "no agents running")
-	m.agents = []herdr.Agent{{Name: "fix-acme-api-1", Status: "working", Cost: 1, Tokens: -1}}
-	mustHave(t, "agents with a queue", lines(m.agentsBody(100)), "⧗ Review queue", "blocked first", "fix-acme-api-1")
+	m.agents = []herdr.Agent{{Name: "fix-acme_api-1", Status: "working", Cost: 1, Tokens: -1}}
+	mustHave(t, "agents with a queue", lines(m.agentsBody(100)), "⧗ Review queue", "blocked first", "fix-acme_api-1")
 
 	m.paused, m.queueAfter = false, time.Time{}
 	mustHave(t, "ready", lines(m.queueLines(100)), "starting the next one")

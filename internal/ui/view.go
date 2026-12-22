@@ -552,7 +552,8 @@ func waitColor(d time.Duration) lipgloss.Color {
 func (m model) detail(w int) (string, []string) {
 	if m.help {
 		if m.latest != "" {
-			update := []string{good.Bold(true).Render("⬆ upstream cutie " + m.latest + " is out: merge it into the fork"), "  " + mergeHint, ""}
+			update := []string{good.Bold(true).Render("⬆ upstream cutie " + m.latest + " is out: merge it into the fork"), "  " + mergeHint,
+				"  " + addUpstreamWhen, "  " + addUpstream, ""}
 			return "Help", append(update, helpLines()...)
 		}
 		return "Help", helpLines()
@@ -781,7 +782,8 @@ func helpLines() []string {
 	for _, r := range rows {
 		l = append(l, accent.Render(utils.Fit(r[0], 15))+r[1])
 	}
-	return append(l, "", dim.Render("Watchers pause when the 5h Claude window passes CUTIE_GUARD (default 85%)."))
+	return append(l, "", dim.Render("Watchers pause when the 5h Claude window passes CUTIE_GUARD (default 85%)."),
+		dim.Render(`The guard needs omp and usage.limits = "omp".`))
 }
 
 // ---- agents & tokens ----
@@ -953,7 +955,11 @@ func (m model) tokensBody(w int) []string {
 		if !m.watchedAt.IsZero() {
 			next = "next check in " + utils.Duration(time.Until(m.watchedAt.Add(m.cfg.WatchGap)))
 		}
-		l = append(l, dim.Render(fmt.Sprintf("watchers: %s · pause at 5h ≥ %.0f%%%s", next, m.cfg.Guard*100, cap)))
+		guard := fmt.Sprintf("pause at 5h ≥ %.0f%%", m.cfg.Guard*100)
+		if !m.readsLimits() {
+			guard = "no spending guard (no 5h limit to watch)"
+		}
+		l = append(l, dim.Render(fmt.Sprintf("watchers: %s · %s%s", next, guard, cap)))
 	}
 
 	s := m.stats

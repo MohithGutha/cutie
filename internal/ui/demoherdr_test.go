@@ -37,12 +37,12 @@ func agentsJSON(names ...string) string {
 	return `{"result":{"agents":[` + strings.Join(l, ",") + `]}}`
 }
 
-var demoSeeds = []string{"fix-acme-api-412", "rev-acme-api-409", "fix-acme-api-418", "iss-acme-api-430"}
+var demoSeeds = []string{"fix-acme_api-412", "rev-acme_api-409", "fix-acme_api-418", "iss-acme_api-430"}
 
 func TestDemoHerdrStartsTheDemoAgentsOnce(t *testing.T) {
 	tmp := demoSetup(t)
 	h := testutil.NewFake(t, testutil.BinDir(t), "herdr",
-		testutil.Rule{Match: "agent list", Stdout: agentsJSON("fix-acme-api-418"), Once: true}, // left from an earlier run
+		testutil.Rule{Match: "agent list", Stdout: agentsJSON("fix-acme_api-418"), Once: true}, // left from an earlier run
 		testutil.Rule{Match: "agent list", Stdout: agentsJSON(append(demoSeeds, "someone-else")...)},
 		testutil.Rule{Match: "workspace list", Stdout: `{"result":{"workspaces":[]}}`},
 		testutil.Rule{Match: "workspace create", Stdout: `{"result":{"workspace":{"workspace_id":"w"},"tab":{"tab_id":"t"},"root_pane":{"pane_id":"p9"}}}`},
@@ -60,14 +60,14 @@ func TestDemoHerdrStartsTheDemoAgentsOnce(t *testing.T) {
 	for _, a := range as {
 		costs[a.Name] = a.Cost
 	}
-	if costs["fix-acme-api-412"] != 3.12 || costs["rev-acme-api-409"] != 1.48 || costs["iss-acme-api-430"] != 0.87 || costs["someone-else"] != 0.21 {
+	if costs["fix-acme_api-412"] != 3.12 || costs["rev-acme_api-409"] != 1.48 || costs["iss-acme_api-430"] != 0.87 || costs["someone-else"] != 0.21 {
 		t.Fatalf("costs %v", costs)
 	}
 	runs := h.CallsWith("pane run")
 	if len(runs) != 3 {
 		t.Fatalf("the three seeds not running are started: %q", runs)
 	}
-	if got := runs[0][3]; got != "clear; '/opt/cutie' demo-agent fix-acme-api-412" {
+	if got := runs[0][3]; got != "clear; '/opt/cutie' demo-agent fix-acme_api-412" {
 		t.Fatalf("command %q", got)
 	}
 	if c := h.CallsWith("workspace create --cwd " + tmp + " --label acme/api"); len(c) != 3 {
@@ -81,20 +81,20 @@ func TestDemoHerdrStartsTheDemoAgentsOnce(t *testing.T) {
 func TestDemoHerdrStartWritesThePrompt(t *testing.T) {
 	tmp := demoSetup(t)
 	h := testutil.NewFake(t, testutil.BinDir(t), "herdr",
-		testutil.Rule{Match: "agent list", Stdout: agentsJSON("rev-acme-web-240")},
+		testutil.Rule{Match: "agent list", Stdout: agentsJSON("rev-acme_web-240")},
 		testutil.Rule{Match: "workspace list", Stdout: `{"result":{"workspaces":[]}}`},
 		testutil.Rule{Match: "workspace create", Stdout: `{"result":{"workspace":{"workspace_id":"w"},"tab":{"tab_id":"t"},"root_pane":{"pane_id":"p9"}}}`},
 		testutil.Rule{Stdout: ok},
 	)
 	be := newDemoHerdrBackend()
-	if err := be.Start("acme/web", "review #240", "/src/web", "rev-acme-web-240", "claude", "Review it. Copilot: wait.", []string{"--ignored"}); err != nil {
+	if err := be.Start("acme/web", "review #240", "/src/web", "rev-acme_web-240", "claude", "Review it. Copilot: wait.", []string{"--ignored"}); err != nil {
 		t.Fatal(err)
 	}
-	file := filepath.Join(tmp, "cutie-demo-rev-acme-web-240.prompt")
+	file := filepath.Join(tmp, "cutie-demo-rev-acme_web-240.prompt")
 	if b, err := os.ReadFile(file); err != nil || string(b) != "Review it. Copilot: wait." {
 		t.Fatalf("prompt file %q %v", b, err)
 	}
-	if c := h.CallsWith("pane run p9"); len(c) != 1 || c[0][3] != "clear; '/opt/cutie' demo-agent rev-acme-web-240 '"+file+"'" {
+	if c := h.CallsWith("pane run p9"); len(c) != 1 || c[0][3] != "clear; '/opt/cutie' demo-agent rev-acme_web-240 '"+file+"'" {
 		t.Fatalf("run %q", h.CallsWith("pane run"))
 	}
 	if len(h.CallsWith("--cwd /src/web")) != 1 {
@@ -208,15 +208,15 @@ func runAgent(t *testing.T, name, prompt, input string) (string, *testutil.Fake,
 }
 
 func TestScriptedAgents(t *testing.T) {
-	out, h, err := runAgent(t, "fix-acme-api-418", "Fix it", "")
-	if err != nil || !strings.Contains(out, "π omp · fix-acme-api-418") || !strings.Contains(out, "❯ Fix it") || !strings.Contains(out, "● Committed 2 changes") {
+	out, h, err := runAgent(t, "fix-acme_api-418", "Fix it", "")
+	if err != nil || !strings.Contains(out, "π omp · fix-acme_api-418") || !strings.Contains(out, "❯ Fix it") || !strings.Contains(out, "● Committed 2 changes") {
 		t.Fatalf("finished agent: %v\n%s", err, out)
 	}
-	if len(h.CallsWith("agent rename p1 fix-acme-api-418")) != 1 || len(h.CallsWith("report-agent p1 --source cutie --agent omp --state idle --message done")) != 1 {
+	if len(h.CallsWith("agent rename p1 fix-acme_api-418")) != 1 || len(h.CallsWith("report-agent p1 --source cutie --agent omp --state idle --message done")) != 1 {
 		t.Fatalf("calls %q", h.Calls())
 	}
 
-	out, h, _ = runAgent(t, "fix-acme-api-412", "", "switch to autopilot\n")
+	out, h, _ = runAgent(t, "fix-acme_api-412", "", "switch to autopilot\n")
 	if !strings.Contains(out, "thinking…") || !strings.Contains(out, "❯ switch to autopilot\n● Noted.") || strings.Contains(out, "❯ Fix") {
 		t.Fatalf("working agent answers later prompts:\n%s", out)
 	}
@@ -224,16 +224,16 @@ func TestScriptedAgents(t *testing.T) {
 		t.Fatal("a working agent stays working")
 	}
 
-	if out, _, _ = runAgent(t, "iss-acme-infra-110", "", ""); !strings.Contains(out, "terraform validate ok") {
+	if out, _, _ = runAgent(t, "iss-acme_infra-110", "", ""); !strings.Contains(out, "terraform validate ok") {
 		t.Fatalf("the infra issue has its own lines:\n%s", out)
 	}
-	if out, _, _ = runAgent(t, "iss-acme-api-430", "", ""); !strings.Contains(out, "Added a token bucket") {
+	if out, _, _ = runAgent(t, "iss-acme_api-430", "", ""); !strings.Contains(out, "Added a token bucket") {
 		t.Fatalf("other issues show issue work:\n%s", out)
 	}
 }
 
 func TestScriptedReviews(t *testing.T) {
-	out, h, _ := runAgent(t, "rev-acme-api-409", "Review. Autopilot: act without waiting for me.", "")
+	out, h, _ := runAgent(t, "rev-acme_api-409", "Review. Autopilot: act without waiting for me.", "")
 	for _, want := range []string{"search/index.go:51", "Verdict: request changes, 3 comments", "✈ Autopilot: posting without asking",
 		"Posted the review on acme/api#409: request changes, 3 comments", "Opened acme/api#436: flush the search index on shutdown"} {
 		if !strings.Contains(out, want) {
@@ -244,7 +244,7 @@ func TestScriptedReviews(t *testing.T) {
 		t.Fatal("autopilot never waits")
 	}
 
-	out, h, _ = runAgent(t, "rev-acme-web-240", "Review. Copilot: draft.", "maybe later\ny\n")
+	out, h, _ = runAgent(t, "rev-acme_web-240", "Review. Copilot: draft.", "maybe later\ny\n")
 	for _, want := range []string{"✋ Copilot: post this review", "Kept as a draft", "Posted the review on acme/web#240: approve, 2 comments", "Opened acme/web#436: keep at least one admin"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("copilot lacks %q:\n%s", want, out)
@@ -254,10 +254,10 @@ func TestScriptedReviews(t *testing.T) {
 		t.Fatalf("copilot waits for you, then posts: %q", h.Calls())
 	}
 
-	if out, _, _ = runAgent(t, "rev-acme-api-409", "Copilot", "Autopilot: act now\n"); !strings.Contains(out, "❯ switched to autopilot") || !strings.Contains(out, "Posted the review") {
+	if out, _, _ = runAgent(t, "rev-acme_api-409", "Copilot", "Autopilot: act now\n"); !strings.Contains(out, "❯ switched to autopilot") || !strings.Contains(out, "Posted the review") {
 		t.Fatalf("switching mid-review posts:\n%s", out)
 	}
-	if out, _, _ = runAgent(t, "rev-acme-ops-7", "", ""); !strings.Contains(out, "no blocking issues; one naming nit") || !strings.Contains(out, "approve, 1 comments") {
+	if out, _, _ = runAgent(t, "rev-acme_ops-7", "", ""); !strings.Contains(out, "no blocking issues; one naming nit") || !strings.Contains(out, "approve, 1 comments") {
 		t.Fatalf("an unknown review has one nit:\n%s", out)
 	}
 }

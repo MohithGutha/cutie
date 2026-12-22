@@ -3,6 +3,7 @@ package ui
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -34,6 +35,7 @@ func TestQueueHold(t *testing.T) {
 	m, _ := queueModel(t)
 	p := reviewPR("api", 5, github.StatusToReview)
 	m.review = []github.PR{p}
+	m.queue = state.Queue{p.Key()} // its agent is not open: the cap holds it
 	if h := m.queueHold(); h != "" {
 		t.Fatalf("nothing in the way: %q", h)
 	}
@@ -44,13 +46,13 @@ func TestQueueHold(t *testing.T) {
 	}{
 		{"before the first refresh", func(m *model) { m.refreshed = time.Time{} }, "loading"},
 		{"spending guard", func(m *model) { m.paused = true }, "held by the spending guard"},
-		{"a review starting", func(m *model) { m.inflight[p.Key()] = true }, "starting rev-acme-api-5"},
-		{"a review working", func(m *model) { m.agents = []herdr.Agent{{Name: "rev-acme-web-1", Status: "working"}} }, "waiting for rev-acme-web-1 (working)"},
-		{"a review waiting for you", func(m *model) { m.agents = []herdr.Agent{{Name: "rev-acme-web-1", Status: "blocked"}} }, "waiting for rev-acme-web-1 (blocked)"},
+		{"a review starting", func(m *model) { m.inflight[p.Key()] = true }, "starting rev-acme_api-5"},
+		{"a review working", func(m *model) { m.agents = []herdr.Agent{{Name: "rev-acme_web-1", Status: "working"}} }, "waiting for rev-acme_web-1 (working)"},
+		{"a review waiting for you", func(m *model) { m.agents = []herdr.Agent{{Name: "rev-acme_web-1", Status: "blocked"}} }, "waiting for rev-acme_web-1 (blocked)"},
 		{"settling after a start", func(m *model) { m.queueAfter = time.Now().Add(9 * time.Second) }, "next in 9s"},
 		{"at agents.max_running", func(m *model) {
 			m.cfg.MaxAgents = 2
-			m.byName = map[string]herdr.Agent{"fix-acme-api-1": {Status: "idle"}, "rev-acme-web-1": {Status: "idle"}}
+			m.byName = map[string]herdr.Agent{"fix-acme_api-1": {Status: "idle"}, "rev-acme_web-1": {Status: "idle"}}
 		}, "held: 2 agents open (agents.max_running)"},
 	}
 	for _, c := range cases {
@@ -62,7 +64,7 @@ func TestQueueHold(t *testing.T) {
 		}
 	}
 	// Agents that are not reviews, or reviews that are idle, do not hold the queue.
-	m.agents = []herdr.Agent{{Name: "fix-acme-api-1", Status: "working"}, {Name: "rev-acme-web-1", Status: "idle"}}
+	m.agents = []herdr.Agent{{Name: "fix-acme_api-1", Status: "working"}, {Name: "rev-acme_web-1", Status: "idle"}}
 	if h := m.queueHold(); h != "" {
 		t.Fatalf("fix agents and idle reviews: %q", h)
 	}
@@ -80,7 +82,7 @@ func TestRunQueueStartsOneReviewAtATime(t *testing.T) {
 		t.Fatal("the next review starts")
 	}
 	cmd()
-	if len(fb.starts) != 1 || fb.starts[0].agent != "rev-acme-api-5" || !strings.Contains(fb.starts[0].prompt, "Copilot:") {
+	if len(fb.starts) != 1 || fb.starts[0].agent != "rev-acme_api-5" || !strings.Contains(fb.starts[0].prompt, "Copilot:") {
 		t.Fatalf("starts %+v", fb.starts)
 	}
 	if len(m.queue) != 1 || m.queue[0] != second.Key() || !m.inflight[first.Key()] {
@@ -118,7 +120,7 @@ func TestRunQueueUsesALiveAgent(t *testing.T) {
 	m, fb := queueModel(t)
 	again, fresh := reviewPR("api", 5, github.StatusReRequested), reviewPR("api", 6, github.StatusToReview)
 	m.review = []github.PR{again, fresh}
-	m.byName = map[string]herdr.Agent{"rev-acme-api-5": {Name: "rev-acme-api-5", Status: "idle"}, "rev-acme-api-6": {Name: "rev-acme-api-6", Status: "idle"}}
+	m.byName = map[string]herdr.Agent{"rev-acme_api-5": {Name: "rev-acme_api-5", Status: "idle"}, "rev-acme_api-6": {Name: "rev-acme_api-6", Status: "idle"}}
 	m.cfg.Autopilot = true
 	m.modes = state.Modes{again.Key(): "autopilot"} // fresh stays on copilot
 
@@ -217,11 +219,11 @@ func TestTheQueueWaitsAtTheCap(t *testing.T) {
 	m.queue = state.Queue{p.Key()}
 	m.cfg.MaxAgents = 2
 	m.byName = map[string]herdr.Agent{
-		"fix-acme-api-1": {Name: "fix-acme-api-1", Status: "idle"},
-		"rev-acme-web-1": {Name: "rev-acme-web-1", Status: "idle"},
+		"fix-acme_api-1": {Name: "fix-acme_api-1", Status: "idle"},
+		"rev-acme_web-1": {Name: "rev-acme_web-1", Status: "idle"},
 		"my-own-pane":    {Name: "my-own-pane", Status: "working"}, // not cutie's: never counts
 	}
-	m.agents = []herdr.Agent{m.byName["fix-acme-api-1"], m.byName["rev-acme-web-1"], m.byName["my-own-pane"]}
+	m.agents = []herdr.Agent{m.byName["fix-acme_api-1"], m.byName["rev-acme_web-1"], m.byName["my-own-pane"]}
 	if h := m.queueHold(); h != "held: 2 agents open (agents.max_running)" || m.runQueue() != nil {
 		t.Fatalf("at the cap: %q", h)
 	}
@@ -248,15 +250,73 @@ func TestTheQueueWaitsAtTheCap(t *testing.T) {
 
 	// Closing an agent makes room, and the queue starts its review.
 	m.cfg.MaxAgents = 2
-	delete(m.byName, "fix-acme-api-1")
+	delete(m.byName, "fix-acme_api-1")
 	m.agents = m.agents[1:]
 	if cmd := m.runQueue(); cmd == nil {
 		t.Fatal("room under the cap: the review starts")
 	} else {
 		cmd()
 	}
-	if len(fb.starts) != 1 || fb.starts[0].agent != "rev-acme-api-5" {
+	if len(fb.starts) != 1 || fb.starts[0].agent != "rev-acme_api-5" {
 		t.Fatalf("starts %+v", fb.starts)
+	}
+}
+
+// At agents.max_running the queue holds only a review that would start a new agent. A
+// re-review whose agent is open gets its follow-up, as a watcher's follow-up on your own
+// PR does; the other holds still apply to it.
+func TestAtTheCapTheQueueStillPromptsAnOpenAgent(t *testing.T) {
+	m, fb := queueModel(t)
+	again, fresh := reviewPR("api", 5, github.StatusReRequested), reviewPR("api", 6, github.StatusToReview)
+	m.review = []github.PR{again, fresh}
+	m.cfg.MaxAgents = 2
+	m.byName = map[string]herdr.Agent{
+		"fix-acme_api-1": {Name: "fix-acme_api-1", Status: "idle"},
+		"rev-acme_api-5": {Name: "rev-acme_api-5", Status: "idle"}, // its draft is done
+	}
+	m.agents = []herdr.Agent{m.byName["fix-acme_api-1"], m.byName["rev-acme_api-5"]}
+
+	// A new agent first in line holds the queue, and the review behind it waits its turn.
+	m.queue = state.Queue{fresh.Key(), again.Key()}
+	if h := m.queueHold(); h != "held: 2 agents open (agents.max_running)" || m.runQueue() != nil {
+		t.Fatalf("a new agent at the cap: %q", h)
+	}
+
+	// The other holds apply to an open agent too. PRs that left or need no review are
+	// passed over: the queue drops them on its way to the open agent's re-review.
+	m.review = append(m.review, reviewPR("api", 7, github.StatusReviewed))
+	m.queue = state.Queue{"acme/gone#1", "acme/api#7", again.Key()}
+	for _, c := range []struct {
+		name string
+		set  func(m *model)
+		want string
+	}{
+		{"spending guard", func(m *model) { m.paused = true }, "held by the spending guard"},
+		{"settling", func(m *model) { m.queueAfter = time.Now().Add(9 * time.Second) }, "next in"},
+		{"a review working", func(m *model) {
+			m.agents = []herdr.Agent{{Name: "rev-acme_web-1", Status: "working"}}
+		}, "waiting for rev-acme_web-1 (working)"},
+	} {
+		mm := m
+		c.set(&mm)
+		if h := mm.queueHold(); !strings.HasPrefix(h, c.want) {
+			t.Errorf("%s: %q, want %q", c.name, h, c.want)
+		}
+	}
+
+	if h := m.queueHold(); h != "" {
+		t.Fatalf("an open agent at the cap: %q", h)
+	}
+	m.runQueue()()
+	if !slices.Equal(fb.prompts, []string{"rev-acme_api-5"}) || len(fb.starts) != 0 || len(m.queue) != 0 {
+		t.Fatalf("prompts=%v starts=%d queue=%v", fb.prompts, len(fb.starts), m.queue)
+	}
+
+	// A queue of PRs that left only drains: there is nothing to hold.
+	m.inflight = map[string]bool{}
+	m.queue = state.Queue{"acme/gone#2"}
+	if h := m.queueHold(); h != "" || m.runQueue() != nil || len(m.queue) != 0 {
+		t.Fatalf("hold %q queue %v", h, m.queue)
 	}
 }
 
@@ -276,7 +336,7 @@ func TestTheQueueRunsOnAgentRefreshesAndSettles(t *testing.T) {
 	m.review = []github.PR{p}
 	m.queue = state.Queue{p.Key()}
 	m = feed(t, m, agentsMsg{})
-	if len(fb.starts) != 1 || fb.starts[0].agent != "rev-acme-api-5" || len(m.queue) != 0 {
+	if len(fb.starts) != 1 || fb.starts[0].agent != "rev-acme_api-5" || len(m.queue) != 0 {
 		t.Fatalf("starts %+v queue %v", fb.starts, m.queue)
 	}
 	if h := m.queueHold(); h != "next in 15s" {

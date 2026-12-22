@@ -38,7 +38,7 @@ var (
 )
 
 // demoCosts gives the scripted agents the costs the plain demo shows.
-var demoCosts = map[string]float64{"fix-acme-api-412": 3.12, "rev-acme-api-409": 1.48, "fix-acme-api-418": 6.35, "iss-acme-api-430": 0.87}
+var demoCosts = map[string]float64{"fix-acme_api-412": 3.12, "rev-acme_api-409": 1.48, "fix-acme_api-418": 6.35, "iss-acme_api-430": 0.87}
 
 // Agents lists herdr's agents, starting the demo's agents on the first call so the
 // dashboard opens with work already running.
@@ -180,14 +180,14 @@ func RunDemoAgent(name, promptFile string) error {
 	switch {
 	case strings.HasPrefix(name, "rev-"):
 		reviewScript(name, strings.Contains(prompt, "Autopilot:"), say, report, in)
-	case name == "fix-acme-api-418": // finished before the demo opens
+	case name == "fix-acme_api-418": // finished before the demo opens
 		for _, l := range demoTail(name) {
 			say(agentStep, "● "+l, 0)
 		}
 		report("idle", "done")
 	default: // fix and issue agents keep working through the demo
 		lines := demoTail(name)
-		if name == "iss-acme-infra-110" {
+		if name == "iss-acme_infra-110" {
 			lines = []string{
 				"Read the issue: page on-call when the queue is over 1,000 jobs for 10 minutes",
 				"Branch you/110-queue-alert from main",
@@ -210,18 +210,18 @@ func RunDemoAgent(name, promptFile string) error {
 
 // reviewScript reviews the PR, then posts by itself on autopilot or asks first on copilot.
 func reviewScript(name string, autopilot bool, say func(lipgloss.Style, string, time.Duration), report func(string, string), in *bufio.Scanner) {
-	pr := strings.TrimPrefix(name, "rev-") // owner-repo-N
+	pr := strings.TrimPrefix(name, "rev-") // owner_repo-N
 	cut := strings.LastIndex(pr, "-")
 	number := pr[cut+1:]
-	owner, repo, _ := strings.Cut(pr[:cut], "-")
+	owner, repo, _ := strings.Cut(pr[:cut], "_")
 	ref := owner + "/" + repo + "#" + number
 	findings := map[string][]string{
-		"rev-acme-api-409": {
+		"rev-acme_api-409": {
 			"search/index.go:51  the batch size is still hardcoded; read it from config",
 			"search/index.go:88  flush on shutdown, or the last batch is lost",
 			"search/index_test.go  no test for a partial batch",
 		},
-		"rev-acme-web-240": {
+		"rev-acme_web-240": {
 			"settings/roles.tsx:42  an admin can demote themselves; keep at least one admin",
 			"settings/roles.tsx:97  role names are hardcoded; read them from the API",
 		},
@@ -230,7 +230,7 @@ func reviewScript(name string, autopilot bool, say func(lipgloss.Style, string, 
 		findings = []string{"no blocking issues; one naming nit"}
 	}
 	verdict, issue := "request changes", "flush the search index on shutdown"
-	if name != "rev-acme-api-409" {
+	if name != "rev-acme_api-409" {
 		verdict, issue = "approve", "keep at least one admin on a team"
 	}
 

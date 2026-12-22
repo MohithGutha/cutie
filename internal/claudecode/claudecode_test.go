@@ -218,3 +218,36 @@ func TestFolderOfIgnoresRootOrder(t *testing.T) {
 		t.Fatalf("the longest root wins whatever the order: %q", got)
 	}
 }
+
+func TestOldResponsesAreForgotten(t *testing.T) {
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "p", "s1.jsonl"),
+		response("m1", "r1", "claude-opus-5", "/src", now.Add(-48*time.Hour), 1, 1, 1, 1),
+		response("m2", "r2", "claude-opus-5", "/src", now.Add(-23*time.Hour), 2, 2, 2, 2))
+	r := NewReader(dir, nil)
+	if s, err := r.Stats(now); err != nil || s.Tokens != 8 {
+		t.Fatalf("tokens %d %v", s.Tokens, err)
+	}
+	if _, ok := r.seen["m2/r2"]; !ok || len(r.seen) != 1 {
+		t.Fatalf("only the last day's responses are remembered: %v", r.seen)
+	}
+	if s, err := r.Stats(now.Add(24 * time.Hour)); err != nil || s.Tokens != 0 {
+		t.Fatalf("tokens %d %v", s.Tokens, err)
+	}
+	if len(r.seen) != 0 {
+		t.Fatalf("seen = %v", r.seen)
+	}
+}
+
+func TestAResponseInTwoLogsCountsOnce(t *testing.T) {
+	dir := t.TempDir()
+	same := response("m1", "r1", "claude-opus-5", "/src", now.Add(-time.Hour), 1, 2, 3, 4)
+	write(t, filepath.Join(dir, "p", "s1.jsonl"), same)
+	write(t, filepath.Join(dir, "p", "s2.jsonl"), same)
+	r := NewReader(dir, nil)
+	for range 2 {
+		if s, err := r.Stats(now); err != nil || s.Tokens != 10 {
+			t.Fatalf("tokens %d %v", s.Tokens, err)
+		}
+	}
+}

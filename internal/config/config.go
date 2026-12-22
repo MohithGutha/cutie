@@ -122,8 +122,9 @@ type fileSettings struct {
 }
 
 var (
-	ownerName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]{0,38}$`)
-	repoName  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$`)
+	// "_" is in GitHub Enterprise Managed User logins (handle_shortcode).
+	ownerName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,38}$`)
+	repoName  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,38}/[A-Za-z0-9._-]{1,100}$`)
 )
 
 // SearchScope is the GitHub search qualifiers for the owner and repo filters, e.g.
@@ -272,6 +273,15 @@ func (c *Config) loadFile() error {
 		dir, err := resolve(*v, filepath.Dir(path))
 		if err != nil {
 			return fmt.Errorf("%s: prompts.dir: %w", path, err)
+		}
+		// Prompt loading falls back to the built-ins for a file it does not find, so a
+		// mistyped folder would drop every override without a word.
+		info, err := os.Stat(dir)
+		if err != nil {
+			return fmt.Errorf("%s: prompts.dir: %w", path, err)
+		}
+		if !info.IsDir() {
+			return fmt.Errorf("%s: prompts.dir: %s is not a folder", path, dir)
 		}
 		c.PromptsDir = dir
 	}

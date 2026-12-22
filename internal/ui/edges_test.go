@@ -109,8 +109,8 @@ func TestWatcherReportsABrokenFollowUpPrompt(t *testing.T) {
 	m.prompts = ps
 	p := m.mine[0]
 	m.watches[p.Key()] = ""
-	m.byName = map[string]herdr.Agent{"fix-acme-api-1": {Name: "fix-acme-api-1", Status: "idle"}}
-	m.agents, m.watchedAt = []herdr.Agent{{Name: "fix-acme-api-1", Status: "idle"}}, time.Time{}
+	m.byName = map[string]herdr.Agent{"fix-acme_api-1": {Name: "fix-acme_api-1", Status: "idle"}}
+	m.agents, m.watchedAt = []herdr.Agent{{Name: "fix-acme_api-1", Status: "idle"}}, time.Time{}
 
 	m = feed(t, m, prsMsg{snap: github.Snapshot{Mine: m.mine, Review: m.review}})
 	if len(fb.prompts) != 0 || !m.statusErr || !strings.Contains(m.status, "Nope") {
@@ -173,9 +173,9 @@ func TestFolderRulesPickWhereAndHowAgentsStart(t *testing.T) {
 	cmd()
 
 	want := []startCall{
-		{ws: "acme/api", tab: "fix #1", dir: work, agent: "fix-acme-api-1", kind: "claude", prompt: "work in " + filepath.Join(work, "api"), args: []string{"--settings", "lean.json"}},
-		{ws: "acme/web", tab: "fix #2", dir: filepath.Join(side, "web"), agent: "fix-acme-web-2", kind: "omp", prompt: "work in " + filepath.Join(side, "web"), args: []string{"--global"}},
-		{ws: "acme/web", tab: "issue #3", dir: filepath.Join(side, "web"), agent: "iss-acme-web-3", kind: "omp", prompt: "issue in " + filepath.Join(side, "web"), args: []string{"--global"}},
+		{ws: "acme/api", tab: "fix #1", dir: work, agent: "fix-acme_api-1", kind: "claude", prompt: "work in " + filepath.Join(work, "api") + " " + agents.RepoRules, args: []string{"--settings", "lean.json"}},
+		{ws: "acme/web", tab: "fix #2", dir: filepath.Join(side, "web"), agent: "fix-acme_web-2", kind: "omp", prompt: "work in " + filepath.Join(side, "web") + " " + agents.RepoRules, args: []string{"--global"}},
+		{ws: "acme/web", tab: "issue #3", dir: filepath.Join(side, "web"), agent: "iss-acme_web-3", kind: "omp", prompt: "issue in " + filepath.Join(side, "web") + " " + agents.RepoRules, args: []string{"--global"}},
 	}
 	if len(fb.starts) != 3 {
 		t.Fatalf("starts = %+v", fb.starts)
@@ -186,9 +186,9 @@ func TestFolderRulesPickWhereAndHowAgentsStart(t *testing.T) {
 		}
 	}
 
-	m.byName = map[string]herdr.Agent{"fix-acme-api-1": {Name: "fix-acme-api-1", Status: "idle"}}
-	msg := m.followUpCmd(api, "fix-acme-api-1", "x")()
-	if d, ok := msg.(dispatchMsg); !ok || d.err != nil || len(fb.texts) != 1 || fb.texts[0] != "again in "+filepath.Join(work, "api") {
+	m.byName = map[string]herdr.Agent{"fix-acme_api-1": {Name: "fix-acme_api-1", Status: "idle"}}
+	msg := m.followUpCmd(api, "fix-acme_api-1", "x")()
+	if d, ok := msg.(dispatchMsg); !ok || d.err != nil || len(fb.texts) != 1 || fb.texts[0] != "again in "+filepath.Join(work, "api")+" "+agents.RepoRules {
 		t.Fatalf("follow-up: %+v", msg)
 	}
 }

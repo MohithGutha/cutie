@@ -35,17 +35,18 @@ func Dir() (string, error) {
 }
 
 // Reader sums Claude Code's logs. It reads each log only from where it stopped the last
-// time and counts every response once, however many lines repeat it. It is safe for
-// concurrent use, so the usage panel and the agent list can share one.
+// time, and a response that several lines repeat is counted once while its id is
+// remembered (Stats forgets those older than 24 hours). It is safe for concurrent use,
+// so the usage panel and the agent list can share one.
 type Reader struct {
 	dir   string
 	roots []string
 
 	mu      sync.Mutex
-	offsets map[string]int64 // log path → bytes read
-	totals  map[string]int64 // log path → tokens counted in it
-	seen    map[string]bool  // message id + request id already counted
-	recent  []entry          // responses of the last 24 hours, kept for the panel
+	offsets map[string]int64     // log path → bytes read
+	totals  map[string]int64     // log path → tokens counted in it
+	seen    map[string]time.Time // message id + request id already counted → response time
+	recent  []entry              // responses of the last 24 hours, kept for the panel
 }
 
 type entry struct {
@@ -57,7 +58,7 @@ type entry struct {
 
 // NewReader reads the logs under dir; roots name the panel's folders (see folderOf).
 func NewReader(dir string, roots []string) *Reader {
-	return &Reader{dir: dir, roots: roots, offsets: map[string]int64{}, totals: map[string]int64{}, seen: map[string]bool{}}
+	return &Reader{dir: dir, roots: roots, offsets: map[string]int64{}, totals: map[string]int64{}, seen: map[string]time.Time{}}
 }
 
 // line is the part of a log line cutie reads: an assistant response and what it used.
@@ -109,6 +110,11 @@ func (r *Reader) Stats(now time.Time) (usage.Stats, error) {
 		}
 	}
 	r.recent = keep
+	for key, at := range r.seen {
+		if at.Before(cutoff) {
+			delete(r.seen, key)
+		}
+	}
 
 	s := usage.Stats{Cost: -1, HourlyTokens: make([]int64, 24)}
 	models, folders := map[string]int64{}, map[string]int64{}
@@ -219,10 +225,10 @@ func (r *Reader) read(path string) error {
 			continue
 		}
 		key := l.Message.ID + "/" + l.RequestID
-		if r.seen[key] {
+		if _, ok := r.seen[key]; ok {
 			continue
 		}
-		r.seen[key] = true
+		r.seen[key] = l.Timestamp
 		u := l.Message.Usage
 		n := u.Input + u.Output + u.CacheWrite + u.CacheRead
 		r.totals[path] += n

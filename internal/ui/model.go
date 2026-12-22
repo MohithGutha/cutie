@@ -31,6 +31,9 @@ const (
 	// queueSettle is how long the review queue waits after any agent start or prompt,
 	// so the agent list shows the new agent working before the next review is picked.
 	queueSettle = 15 * time.Second
+	// startGrace is how long a started agent counts toward agents.max_running while the
+	// agent list does not show it yet.
+	startGrace = 30 * time.Second
 )
 
 // ---- messages ----
@@ -68,6 +71,8 @@ type releaseMsg struct{ tag string }
 type dispatchMsg struct {
 	key, note string
 	err       error
+	started   string // the agent a start opened; "" for a prompt or a close
+	copilot   bool   // a copilot notice: the PR's saved autopilot goes once it lands
 }
 
 // ---- model ----
@@ -115,7 +120,9 @@ type model struct {
 	latest     string      // a newer cutie release than this build, e.g. v0.3.0
 	// inflight marks PR and issue keys with an agent start or prompt running.
 	inflight map[string]bool
-	events   []Event
+	// started holds when each agent herdr started that the agent list has not shown yet.
+	started map[string]time.Time
+	events  []Event
 
 	tail    []string // output of the selected row's agent
 	tailFor string   // agent name the tail belongs to
@@ -154,7 +161,7 @@ func newModel(cfg config.Config, ps agents.Prompts, w state.Watches, q state.Que
 	in.Prompt = ""
 	m := model{
 		cfg: cfg, prompts: ps, be: newBackend(cfg), watches: w, queue: q, front: f, modes: md, sizes: s,
-		inflight: map[string]bool{}, byName: map[string]herdr.Agent{}, collapsed: map[string]bool{},
+		inflight: map[string]bool{}, started: map[string]time.Time{}, byName: map[string]herdr.Agent{}, collapsed: map[string]bool{},
 		grouped: true, hideBots: true, loading: true, input: in,
 	}
 	if cfg.Demo { // never show or overwrite the user's real watches, queue and modes
@@ -213,6 +220,34 @@ func (m model) toggleMode() (model, tea.Cmd) {
 	}
 	m.setStatus(fmt.Sprintf("telling %s: %s…", name, next), false)
 	return m, m.promptCmd(p.Key(), name, agents.ModeChange(next), fmt.Sprintf("%s switched to %s", name, next))
+}
+
+// tellCopilot runs on each agent list while reviews.autopilot is off. A live review agent
+// whose PR is saved as autopilot was told autopilot while the gate was on, so it is told
+// copilot now. The saved mode is dropped only when the notice lands (dispatchMsg), so a
+// blocked agent, which herdr does not prompt, a PR with a start or prompt on its way, and
+// a notice herdr refuses are all told on a later list.
+func (m *model) tellCopilot() []tea.Cmd {
+	if m.cfg.Autopilot {
+		return nil
+	}
+	var cmds []tea.Cmd
+	for _, p := range m.review {
+		name, a, live := m.agentFor(p)
+		if !live || a.Status == "blocked" || m.inflight[p.Key()] || agents.ReviewMode(m.modes[p.Key()]) != agents.Autopilot {
+			continue
+		}
+		key, be := p.Key(), m.be
+		m.inflight[key] = true
+		cmds = append(cmds, func() tea.Msg {
+			err := be.Prompt(name, agents.ModeChange(agents.Copilot))
+			if err != nil {
+				err = fmt.Errorf("telling %s copilot (reviews.autopilot is off): %w; it may still post on autopilot, so tell it in its pane", name, err)
+			}
+			return dispatchMsg{key: key, note: "told " + name + " copilot: reviews.autopilot is off", err: err, copilot: true}
+		})
+	}
+	return cmds
 }
 
 // pruneModes forgets the modes of PRs that are no longer open.
@@ -307,10 +342,17 @@ func (m model) tailCmd() tea.Cmd {
 	}
 }
 
+// readsLimits says whether plan limits are read: from omp, when usage.limits is "omp"
+// and omp is installed. The spending guard pauses on the 5 hour limit, so without them
+// it never fires.
+func (m model) readsLimits() bool {
+	return m.cfg.Limits == config.LimitsOmp && m.cfg.HasOmp
+}
+
 // fetchLimits and fetchStats return nil when their source is off or missing; tea.Batch
 // skips nil commands.
 func (m model) fetchLimits() tea.Cmd {
-	if m.cfg.Limits != config.LimitsOmp || !m.cfg.HasOmp {
+	if !m.readsLimits() {
 		return nil
 	}
 	be := m.be
@@ -467,8 +509,9 @@ func (m model) sortPRs(prs []github.PR) {
 }
 
 // isPriority says whether p is a PR you review opened by someone in reviews.priority.
-// GitHub user names ignore case.
-func (m model) isPriority(p github.PR) bool {
+// GitHub user names ignore case. The pointer receiver keeps a sort, which asks twice per
+// comparison, from copying the model each time.
+func (m *model) isPriority(p github.PR) bool {
 	return !p.Mine && slices.ContainsFunc(m.cfg.Priority, func(name string) bool { return strings.EqualFold(name, p.Author) })
 }
 
@@ -684,7 +727,7 @@ func (m model) startWorkCmd(w work, dir string, folder config.Folder, prompt str
 		if err == nil {
 			err = be.Start(w.repo, w.tab, at, w.agent, kind, prompt, args)
 		}
-		return dispatchMsg{key: w.key, note: note, err: err}
+		return dispatchMsg{key: w.key, note: note, err: err, started: w.agent}
 	}
 }
 
@@ -821,12 +864,20 @@ func (m *model) runWatchers() []tea.Cmd {
 	return cmds
 }
 
-// ownAgents counts the agents cutie runs: live agents with cutie's names, and starts
-// still on their way. Agents you opened yourself do not count against the cap.
+// ownAgents counts the agents cutie runs: live agents with cutie's names, starts still
+// on their way, and agents started less than startGrace ago that the agent list does not
+// show yet. Agents you opened yourself do not count against the cap.
 func (m model) ownAgents() int {
 	n := 0
 	for name := range m.byName {
-		if strings.HasPrefix(name, "fix-") || strings.HasPrefix(name, "rev-") || strings.HasPrefix(name, "iss-") {
+		if agents.IsOwn(name) {
+			n++
+		}
+	}
+	// started holds only agents the list does not show: a start already listed is not
+	// recorded, and each agent list drops the names it shows.
+	for _, at := range m.started {
+		if time.Since(at) < startGrace {
 			n++
 		}
 	}
@@ -846,8 +897,8 @@ func (m model) ownAgents() int {
 // queueHold says why the review queue cannot start its next review now, or "" when it
 // can: reviews run one at a time, so it waits for any review agent that is starting,
 // working or waiting for you, then while cutie's agents number agents.max_running (idle
-// ones too: a finished copilot draft stays open until you OK it), then for queueSettle,
-// and holds under the spending guard.
+// ones too: a finished copilot draft stays open until you OK it) and the next review
+// would start a new agent, then for queueSettle, and holds under the spending guard.
 func (m model) queueHold() string {
 	switch {
 	case m.refreshed.IsZero():
@@ -866,12 +917,31 @@ func (m model) queueHold() string {
 		}
 	}
 	if n := m.ownAgents(); m.cfg.MaxAgents > 0 && n >= m.cfg.MaxAgents {
-		return fmt.Sprintf("held: %d agents open (agents.max_running)", n)
+		// A review whose agent is open is prompted, as a watcher wakes an open agent on
+		// your own PR: only a new agent waits for room.
+		if p, ok := m.nextQueued(); ok {
+			if _, _, live := m.agentFor(p); !live {
+				return fmt.Sprintf("held: %d agents open (agents.max_running)", n)
+			}
+		}
 	}
 	if wait := time.Until(m.queueAfter); wait > 0 {
 		return fmt.Sprintf("next in %ds", int(wait.Seconds())+1)
 	}
 	return ""
+}
+
+// nextQueued is the PR runQueue would pick next: the first queued PR that is still open
+// and needs a review. ok is false when no queued PR does.
+func (m model) nextQueued() (github.PR, bool) {
+	for _, key := range m.queue {
+		for _, p := range m.review {
+			if p.Key() == key && p.Status.Actionable() {
+				return p, true
+			}
+		}
+	}
+	return github.PR{}, false
 }
 
 // runQueue starts the next queued review when queueHold allows it. Queued PRs that were
@@ -1206,11 +1276,17 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 				m.byName[a.Name] = a
 			}
 		}
+		for name, at := range m.started {
+			if _, listed := m.byName[name]; listed || time.Since(at) >= startGrace {
+				delete(m.started, name)
+			}
+		}
 		if m.tailFor != "" {
 			if _, live := m.byName[m.tailFor]; !live {
 				m.tail, m.tailFor = nil, ""
 			}
 		}
+		cmds = append(cmds, m.tellCopilot()...)
 		cmds = append(cmds, m.runQueue()) // before the return, which copies m
 		return m, tea.Batch(append(cmds, m.tailCmd())...)
 
@@ -1267,18 +1343,32 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 	case releaseMsg:
 		if msg.tag != m.latest && newerRelease(m.cfg.Version, msg.tag) {
 			m.latest = msg.tag
-			m.addEvents(Event{time.Now(), EventGood, fmt.Sprintf("upstream cutie %s is out (this build %s): merge it into the fork: %s", msg.tag, m.cfg.Version, mergeHint)})
+			m.addEvents(Event{time.Now(), EventGood, fmt.Sprintf("upstream cutie %s is out (this build %s): merge it into the fork: %s; %s %s", msg.tag, m.cfg.Version, mergeHint, addUpstreamWhen, addUpstream)})
 		}
 
 	case dispatchMsg:
 		delete(m.inflight, msg.key)
+		if msg.copilot && msg.err != nil {
+			// Nothing reached the agent: its saved autopilot stays, so the next agent list
+			// tells it again, and the queue has nothing new to settle.
+			m.setStatus(msg.err.Error(), true)
+			m.addEvents(Event{time.Now(), EventBad, msg.err.Error()})
+			return m, nil
+		}
 		m.queueAfter = time.Now().Add(queueSettle)
 		if msg.err != nil {
 			m.setStatus(msg.err.Error(), true)
-		} else {
-			m.setStatus(msg.note, false)
-			m.addEvents(Event{time.Now(), EventInfo, msg.note})
+			return m, nil
 		}
+		if msg.copilot {
+			delete(m.modes, msg.key)
+			m.save("review modes", m.modes.Save, "")
+		}
+		if _, listed := m.byName[msg.started]; msg.started != "" && !listed {
+			m.started[msg.started] = time.Now()
+		}
+		m.setStatus(msg.note, false)
+		m.addEvents(Event{time.Now(), EventInfo, msg.note})
 		return m, nil
 
 	case tea.MouseMsg:

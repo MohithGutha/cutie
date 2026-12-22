@@ -5,35 +5,41 @@
 #   Linux: ~/.config/cutie/config.toml
 # or the file named by $CUTIE_CONFIG. Every setting is optional; a CUTIE_* variable,
 # when set, wins over the same setting here.
+#
+# Copied as it is, this file changes nothing: every setting line without a "#" holds the
+# built-in default. A line written "# key = value" (or "# [[folders]]") is an example:
+# remove the "# " to use it.
 
 [agent]
-# herdr agent kind to start on a PR or issue: omp, claude, codex, … (CUTIE_AGENT)
-kind = "claude"
-# Extra arguments on the agent's command line. A leading "~/" is your home folder.
-args = ["--model", "sonnet"]
+# herdr agent kind to start on a PR or issue: omp (the default), claude, codex, …
+# (CUTIE_AGENT)
+# kind = "claude"
+# Extra arguments on the agent's command line; none by default. A leading "~/" is your
+# home folder.
+# args = ["--model", "sonnet"]
 
 [github]
 # Seconds between GitHub refreshes, at least 10. (CUTIE_INTERVAL)
 interval_seconds = 60
-# Leave these out to see everything you can see on GitHub.
+# Unset, you see everything you can see on GitHub.
 # Only PRs and issues in repos of these users or orgs:
-include_owners = ["my-org", "my-user"]
+# include_owners = ["my-org", "my-user"]
 # Never these users or orgs, or these repos (owner/name):
-exclude_owners = ["some-bot-org"]
-exclude_repos = ["my-org/old-archive"]
+# exclude_owners = ["some-bot-org"]
+# exclude_repos = ["my-org/old-archive"]
 
 [watch]
 # Minutes between watcher checks, at least 1. (CUTIE_WATCH_MINUTES)
 interval_minutes = 30
-# Pause watchers when the 5 hour Claude window passes this percentage, 1–100. (CUTIE_GUARD)
+# Pause watchers and the review queue when the 5 hour Claude window passes this percentage, 1–100. Needs usage.limits = "omp" and omp installed. (CUTIE_GUARD)
 guard_percent = 85
 
 [usage]
 # Where the 5 hour and 7 day bars come from: "omp" or "none".
 limits = "omp"
-# Where the 24h panel and each agent's usage come from: "omp" (dollars, omp sessions),
-# "claude-code" (tokens from Claude Code's own logs) or "none".
-spend = "claude-code"
+# Where the 24h panel and each agent's usage come from: "omp" (the default: dollars, omp
+# sessions), "claude-code" (tokens from Claude Code's own logs) or "none".
+# spend = "claude-code"
 
 [agents]
 # Watchers and the review queue start no new agent while this many of cutie's agents
@@ -46,8 +52,7 @@ max_running = 4
 autopilot = false
 # GitHub user names whose PRs you review go first: they join the review queue ahead of
 # everyone else's and list first in the Review tab, marked ★. Everyone listed is equal.
-# For example: priority = ["octocat", "hubot"]
-priority = []
+# priority = ["octocat", "hubot"]
 
 [updates]
 # Look up upstream cutie's latest release when cutie starts and every 12 hours, and say
@@ -55,21 +60,23 @@ priority = []
 check = true
 
 [prompts]
-# Folder whose fix-start.md, review-start.md, … replace the built-in prompts.
+# Folder whose fix-start.md, review-start.md, … replace the built-in prompts. Unset, it
+# is prompts/ in cutie's folder. A folder set here must exist.
 # "~" is your home folder; a relative path is taken from this file's folder.
-dir = "~/cutie-prompts"
+# dir = "~/cutie-prompts"
 
-# Folders holding your clones, searched in order (CUTIE_ROOT replaces them all with one).
-# cutie looks at each folder, its folders, and one level below those, and finds a clone
-# by its git remote first. List a folder inside another before its parent.
+# Folders holding your clones; the README says which clone wins when several match (CUTIE_ROOT replaces them all with one).
+# Unset, it is ~/Development. cutie looks at each folder, its folders, and one level
+# below those, and finds a clone by its git remote first. List a folder inside another
+# before its parent.
 
-[[folders]]
-path = "~/work"
+# [[folders]]
+# path = "~/work"
 # "folder" opens agents at ~/work rather than in the repo's clone, for a workspace whose
 # own settings live at its top. The default is "clone".
-start_in = "folder"
+# start_in = "folder"
 # This folder's repos get their own agent and arguments; `args = []` means none.
-agent = { kind = "claude", args = ["--settings", "~/work/agent-settings.json"] }
+# agent = { kind = "claude", args = ["--settings", "~/work/agent-settings.json"] }
 
-[[folders]]
-path = "~/code"
+# [[folders]]
+# path = "~/code"

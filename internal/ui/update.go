@@ -23,3 +23,10 @@ func withV(v string) string {
 // mergeHint is how an upstream release reaches this build. This build is the fork, so
 // installing upstream's release would replace it; the release is merged in instead.
 const mergeHint = "git fetch upstream && git merge upstream/main"
+
+// addUpstream is the step before mergeHint in a fresh clone of the fork, which has no
+// upstream remote to fetch from; it is needed once.
+const (
+	addUpstreamWhen = "with no upstream remote yet, first:"
+	addUpstream     = "git remote add upstream https://github.com/" + cutieRepo
+)
