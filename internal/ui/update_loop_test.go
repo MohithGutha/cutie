@@ -723,7 +723,7 @@ func TestRunQuitsOnQ(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := Run(config.Config{Demo: true, HasOmp: true, Interval: time.Minute}, ps, state.Watches{}, nil, state.QueueFront{}, state.Modes{}, state.DefaultSizes()); err != nil {
+	if err := Run(config.Config{Demo: true, HasOmp: true, Interval: time.Minute}, ps, state.Watches{}, nil, state.QueueFront{}, state.Modes{}, state.DefaultSizes(), state.SeenReviews{}); err != nil {
 		t.Fatal(err)
 	}
 }

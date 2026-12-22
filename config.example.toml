@@ -53,6 +53,10 @@ autopilot = false
 # GitHub user names whose PRs you review go first: they join the review queue ahead of
 # everyone else's and list first in the Review tab, marked ★. Everyone listed is equal.
 # priority = ["octocat", "hubot"]
+# New review requests that name you, from those people, join the review queue by
+# themselves and are watched; a re-request counts as new, a team request does not.
+# Off: they wait for a or A.
+auto_queue = false
 
 [updates]
 # Look up upstream cutie's latest release when cutie starts and every 12 hours, and say

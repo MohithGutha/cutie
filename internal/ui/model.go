@@ -12,6 +12,7 @@ import (
 	"github.com/rohansharmasitoula/cutie/internal/omp"
 	"github.com/rohansharmasitoula/cutie/internal/state"
 	"github.com/rohansharmasitoula/cutie/internal/usage"
+	"reflect"
 	"slices"
 	"sort"
 	"strings"
@@ -112,8 +113,9 @@ type model struct {
 	limits  []omp.Limit
 	stats   *usage.Stats
 	watches state.Watches
-	queue   state.Queue      // review PRs waiting for the running review to finish
-	front   state.QueueFront // queued PRs put first with A
+	queue   state.Queue       // review PRs waiting for the running review to finish
+	front   state.QueueFront  // queued PRs put first with A
+	seen    state.SeenReviews // review requests already listed; reviews.auto_queue queues new ones
 	// queueAfter is the earliest time the queue may pick its next review.
 	queueAfter time.Time
 	modes      state.Modes // review PR key → "autopilot"; others are copilot
@@ -156,11 +158,11 @@ type model struct {
 	confirmClose string
 }
 
-func newModel(cfg config.Config, ps agents.Prompts, w state.Watches, q state.Queue, f state.QueueFront, md state.Modes, s state.Sizes) model {
+func newModel(cfg config.Config, ps agents.Prompts, w state.Watches, q state.Queue, f state.QueueFront, md state.Modes, s state.Sizes, seen state.SeenReviews) model {
 	in := textinput.New()
 	in.Prompt = ""
 	m := model{
-		cfg: cfg, prompts: ps, be: newBackend(cfg), watches: w, queue: q, front: f, modes: md, sizes: s,
+		cfg: cfg, prompts: ps, be: newBackend(cfg), watches: w, queue: q, front: f, modes: md, sizes: s, seen: seen,
 		inflight: map[string]bool{}, started: map[string]time.Time{}, byName: map[string]herdr.Agent{}, collapsed: map[string]bool{},
 		grouped: true, hideBots: true, loading: true, input: in,
 	}
@@ -168,7 +170,8 @@ func newModel(cfg config.Config, ps agents.Prompts, w state.Watches, q state.Que
 		mine, _ := demoPRs()
 		m.watches = state.Watches{mine[0].Key(): agents.Baseline(mine[0]), mine[1].Key(): agents.Baseline(mine[1])}
 		m.queue = nil
-		m.modes = state.Modes{} // every review starts on copilot; m shows the switch
+		m.modes = state.Modes{}      // every review starts on copilot; m shows the switch
+		m.seen = state.SeenReviews{} // so the demo's first list is only recorded
 		m.events = demoEvents()
 	}
 	return m
@@ -248,6 +251,72 @@ func (m *model) tellCopilot() []tea.Cmd {
 		})
 	}
 	return cmds
+}
+
+// seenFor is how long cutie keeps a review request it no longer lists, so a PR that
+// drops out of a list for a while does not come back as a new request.
+const seenFor = 7 * 24 * time.Hour
+
+// autoQueue records the review requests in this list and, with reviews.auto_queue on,
+// queues each new one from a reviews.priority person that names you, and watches it. A
+// request is new when cutie has not listed it, or has listed it with an earlier request
+// (a later re-request), including one that arrived while cutie was closed. a takes it out until
+// its author asks again. A request to your team only lists. The first list cutie gets
+// for an account and search scope is only recorded, so a backlog does not start a burst.
+func (m *model) autoQueue() {
+	scope, now, added := m.cfg.SearchScope(), time.Now(), false
+	first := m.seen.Reviews == nil || m.seen.Login != m.login || m.seen.Scope != scope
+	next := state.SeenReviews{Login: m.login, Scope: scope, Reviews: map[string]state.Seen{}}
+	for _, p := range m.review {
+		request := agents.Baseline(p)
+		was, listed := m.seen.Reviews[p.Key()]
+		if request == "" { // was is empty when the PR was not listed
+			// Listed as reviewed or to review, the PR keeps its last re-request, as a
+			// watch keeps its baseline: it lists that way when the requested search misses
+			// it for a poll, or when your review falls out of the reviews GitHub returns.
+			request = was.Request
+		}
+		next.Reviews[p.Key()] = state.Seen{Request: request}
+		if first || listed && was.Request == request || !m.cfg.AutoQueue || !m.isPriority(p) ||
+			!p.Status.Actionable() || !asks(p, m.login) || m.queuePos(p.Key()) != 0 {
+			continue
+		}
+		m.queue = append(m.queue, p.Key())
+		m.orderQueue()
+		m.watches[p.Key()] = request
+		added = true
+		m.addEvents(Event{now, EventInfo, fmt.Sprintf("auto-queued %s from @%s (%s)", ref(p), p.Author, m.queuedNote(p))})
+	}
+	for k, s := range m.seen.Reviews {
+		if _, ok := next.Reviews[k]; ok || first {
+			continue
+		}
+		if s.Missing.IsZero() {
+			s.Missing = now
+		}
+		if now.Sub(s.Missing) < seenFor {
+			next.Reviews[k] = s
+		}
+	}
+	if added {
+		m.saveQueue("")
+		m.save("watches", m.watches.Save, "")
+	}
+	if !reflect.DeepEqual(next, m.seen) {
+		m.seen = next
+		m.save("the review list", m.seen.Save, "")
+	}
+}
+
+// asks reports whether GitHub lists login itself, not one of its teams, as a reviewer
+// p still waits on.
+func asks(p github.PR, login string) bool {
+	for _, r := range p.Reviewers {
+		if r.State == "REQUESTED" && r.Login == login { // both come from GitHub as spelled there
+			return true
+		}
+	}
+	return false
 }
 
 // pruneModes forgets the modes of PRs that are no longer open.
@@ -1146,6 +1215,11 @@ func (m model) activate() (model, tea.Cmd) {
 			return m, nil
 		}
 		cmd = m.startCmd(p, "started "+w.agent)
+		if i := m.queuePos(p.Key()); i != 0 { // started now, so the queue does not start it again
+			m.queue = append(m.queue[:i-1:i-1], m.queue[i:]...)
+			delete(m.front, p.Key())
+			m.saveQueue("")
+		}
 	}
 	m.inflight[w.key] = true
 	m.setStatus("starting "+w.agent+"…", false)
@@ -1244,6 +1318,7 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 		}
 		m.refreshed = time.Now()
 		m.pruneModes()
+		m.autoQueue()
 		if m.orderQueue() { // reviews.priority may have changed since the queue was saved
 			m.saveQueue("")
 		}
@@ -1606,7 +1681,7 @@ func (m model) updateKey(msg tea.KeyMsg) (model, tea.Cmd) {
 var newProgram = tea.NewProgram
 
 // Run shows the dashboard until the user quits.
-func Run(cfg config.Config, ps agents.Prompts, w state.Watches, q state.Queue, f state.QueueFront, md state.Modes, s state.Sizes) error {
-	_, err := newProgram(newModel(cfg, ps, w, q, f, md, s), tea.WithAltScreen(), tea.WithMouseCellMotion()).Run()
+func Run(cfg config.Config, ps agents.Prompts, w state.Watches, q state.Queue, f state.QueueFront, md state.Modes, s state.Sizes, seen state.SeenReviews) error {
+	_, err := newProgram(newModel(cfg, ps, w, q, f, md, s, seen), tea.WithAltScreen(), tea.WithMouseCellMotion()).Run()
 	return err
 }

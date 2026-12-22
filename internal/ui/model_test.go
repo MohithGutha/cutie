@@ -5,6 +5,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -79,7 +80,7 @@ func newTestModel(t *testing.T, cfg config.Config) (model, *fakeBackend) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := newModel(cfg, ps, state.Watches{}, nil, state.QueueFront{}, state.Modes{}, state.DefaultSizes())
+	m := newModel(cfg, ps, state.Watches{}, nil, state.QueueFront{}, state.Modes{}, state.DefaultSizes(), state.SeenReviews{})
 	fb := &fakeBackend{}
 	m.be = fb
 	return m, fb
@@ -120,18 +121,20 @@ func TestCloneForUsesTheFolders(t *testing.T) {
 	}
 }
 
-// The dashboard starts from the saved review queue, A marks and review modes, so they
-// survive a restart and the next save keeps them. The demo shows none of yours.
+// The dashboard starts from the saved review queue, A marks, review modes and listed
+// review requests, so they survive a restart and the next save keeps them. The demo
+// shows none of yours.
 func TestNewModelKeepsTheSavedQueueAndModes(t *testing.T) {
 	testutil.Isolate(t)
 	q, front, md := state.Queue{"acme/api#5", "acme/api#6"}, state.QueueFront{"acme/api#6": true}, state.Modes{"acme/api#5": "autopilot"}
-	m := newModel(config.Config{}, agents.Prompts{}, state.Watches{}, q, front, md, state.DefaultSizes())
-	if !slices.Equal(m.queue, q) || !maps.Equal(m.front, front) || !maps.Equal(m.modes, md) {
-		t.Fatalf("queue %v front %v modes %v", m.queue, m.front, m.modes)
+	seen := state.SeenReviews{Login: "me", Reviews: map[string]state.Seen{"acme/api#5": {}}}
+	m := newModel(config.Config{}, agents.Prompts{}, state.Watches{}, q, front, md, state.DefaultSizes(), seen)
+	if !slices.Equal(m.queue, q) || !maps.Equal(m.front, front) || !maps.Equal(m.modes, md) || !reflect.DeepEqual(m.seen, seen) {
+		t.Fatalf("queue %v front %v modes %v seen %v", m.queue, m.front, m.modes, m.seen)
 	}
-	m = newModel(config.Config{Demo: true}, agents.Prompts{}, state.Watches{}, q, front, md, state.DefaultSizes())
-	if len(m.queue) != 0 || len(m.modes) != 0 {
-		t.Fatalf("demo: queue %v modes %v", m.queue, m.modes)
+	m = newModel(config.Config{Demo: true}, agents.Prompts{}, state.Watches{}, q, front, md, state.DefaultSizes(), seen)
+	if len(m.queue) != 0 || len(m.modes) != 0 || m.seen.Reviews != nil {
+		t.Fatalf("demo: queue %v modes %v seen %v", m.queue, m.modes, m.seen)
 	}
 }
 

@@ -34,6 +34,7 @@ type Config struct {
 	MaxAgents   int           // watchers and the review queue start no agent while cutie's own agents number this many; 0: no cap
 	Autopilot   bool          // reviews.autopilot: m may switch a PR you review to autopilot, which posts without asking
 	Priority    []string      // reviews.priority: GitHub users whose PRs you review go first in the review queue and the Review tab
+	AutoQueue   bool          // reviews.auto_queue: new review requests from reviews.priority people join the review queue by themselves
 	UpdateCheck bool          // updates.check: look up upstream cutie's latest release at start and every 12 hours
 	File        string        // the config file that was read; "" when there was none
 	HasOmp      bool          // omp is installed, so Claude usage and costs can be shown
@@ -109,6 +110,7 @@ type fileSettings struct {
 	} `toml:"agents"`
 	Reviews struct {
 		Autopilot *bool    `toml:"autopilot"`
+		AutoQueue *bool    `toml:"auto_queue"`
 		Priority  []string `toml:"priority"`
 	} `toml:"reviews"`
 	Updates struct {
@@ -305,6 +307,9 @@ func (c *Config) loadFile() error {
 	}
 	if v := f.Reviews.Autopilot; v != nil {
 		c.Autopilot = *v
+	}
+	if v := f.Reviews.AutoQueue; v != nil {
+		c.AutoQueue = *v
 	}
 	if v := f.Updates.Check; v != nil {
 		c.UpdateCheck = *v

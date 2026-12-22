@@ -1,5 +1,5 @@
 // Package state keeps cutie's files: watched PRs, the review queue and the PRs put first
-// in it, review modes and panel sizes.
+// in it, the review requests already listed, review modes and panel sizes.
 package state
 
 import (
@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"time"
 )
 
 // Watches maps PR key → baseline. For your PRs the baseline is the newest feedback
@@ -80,6 +81,31 @@ func LoadQueueFront() (QueueFront, error) {
 }
 
 func (f QueueFront) Save() error { return saveState("queue-front.json", f) }
+
+// SeenReviews is the review requests cutie has listed, under the account (Login) and
+// search scope (Scope) it listed them for; reviews.auto_queue queues only requests it
+// does not hold. Reviews is nil until cutie has listed anything, so a missing file loads
+// as a record of nothing.
+type SeenReviews struct {
+	Login   string          `json:"login"`
+	Scope   string          `json:"scope"`
+	Reviews map[string]Seen `json:"reviews"`
+}
+
+// Seen is one listed review request. Request is the PR's watch baseline when it was
+// listed, so a re-request reads as a new request. Missing is when the PR stopped being
+// listed, zero while it is listed.
+type Seen struct {
+	Request string    `json:"request"`
+	Missing time.Time `json:"missing,omitzero"`
+}
+
+func LoadSeenReviews() (SeenReviews, error) {
+	var s SeenReviews
+	return s, loadState("seen-reviews.json", &s)
+}
+
+func (s SeenReviews) Save() error { return saveState("seen-reviews.json", s) }
 
 // Modes maps a review PR's key → its review mode ("autopilot"); PRs not listed use copilot.
 type Modes map[string]string

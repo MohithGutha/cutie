@@ -41,6 +41,21 @@ func TestDemosAllowAutopilot(t *testing.T) {
 }
 
 // reviews.priority names the people whose PRs you review go first; none by default.
+func TestAutoQueue(t *testing.T) {
+	fresh(t)
+	if c, err := Load(); err != nil || c.AutoQueue {
+		t.Fatalf("off by default: %v %v", c.AutoQueue, err)
+	}
+	writeConfig(t, "[reviews]\nauto_queue = true\n")
+	if c, err := Load(); err != nil || !c.AutoQueue {
+		t.Fatalf("on: %v %v", c.AutoQueue, err)
+	}
+	writeConfig(t, "[reviews]\nauto_queue = \"yes\"\n")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "auto_queue") {
+		t.Fatalf("not a bool: %v", err)
+	}
+}
+
 func TestPriorityPeople(t *testing.T) {
 	fresh(t)
 	if c, err := Load(); err != nil || len(c.Priority) != 0 {

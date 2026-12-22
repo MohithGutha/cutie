@@ -93,5 +93,9 @@ func run() error {
 	if err != nil {
 		return utils.Wrap("loading sizes", err)
 	}
-	return runUI(cfg, prompts, watches, queue, front, modes, sizes)
+	seen, err := state.LoadSeenReviews()
+	if err != nil {
+		return utils.Wrap("loading the review list", err)
+	}
+	return runUI(cfg, prompts, watches, queue, front, modes, sizes, seen)
 }

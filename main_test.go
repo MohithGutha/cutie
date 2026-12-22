@@ -24,7 +24,7 @@ func setup(t *testing.T) (ran *bool, code *int) {
 	*code = -1
 	oldRun, oldExit := runUI, exit
 	t.Cleanup(func() { runUI, exit = oldRun, oldExit })
-	runUI = func(config.Config, agents.Prompts, state.Watches, state.Queue, state.QueueFront, state.Modes, state.Sizes) error {
+	runUI = func(config.Config, agents.Prompts, state.Watches, state.Queue, state.QueueFront, state.Modes, state.Sizes, state.SeenReviews) error {
 		*ran = true
 		return nil
 	}
@@ -55,6 +55,7 @@ func TestRunNamesTheFileThatFailedToLoad(t *testing.T) {
 		"watches.json":                           "loading watches",
 		"queue.json":                             "loading the review queue",
 		"queue-front.json":                       "loading the review queue",
+		"seen-reviews.json":                      "loading the review list",
 		"modes.json":                             "loading review modes",
 		"sizes.json":                             "loading sizes",
 	}
@@ -103,17 +104,21 @@ func TestRunPassesTheQueueAndModes(t *testing.T) {
 	if err := (state.QueueFront{"acme/api#5": true}).Save(); err != nil {
 		t.Fatal(err)
 	}
+	if err := (state.SeenReviews{Login: "me", Reviews: map[string]state.Seen{"acme/api#5": {}}}).Save(); err != nil {
+		t.Fatal(err)
+	}
 	var q state.Queue
 	var front state.QueueFront
 	var md state.Modes
-	runUI = func(_ config.Config, _ agents.Prompts, _ state.Watches, gotQ state.Queue, gotFront state.QueueFront, gotMd state.Modes, _ state.Sizes) error {
-		q, front, md = gotQ, gotFront, gotMd
+	var seen state.SeenReviews
+	runUI = func(_ config.Config, _ agents.Prompts, _ state.Watches, gotQ state.Queue, gotFront state.QueueFront, gotMd state.Modes, _ state.Sizes, gotSeen state.SeenReviews) error {
+		q, front, md, seen = gotQ, gotFront, gotMd, gotSeen
 		return nil
 	}
 	if err := run(); err != nil {
 		t.Fatal(err)
 	}
-	if len(q) != 1 || q[0] != "acme/api#5" || !front["acme/api#5"] || md["acme/api#5"] != "autopilot" {
-		t.Fatalf("queue %v front %v modes %v", q, front, md)
+	if len(q) != 1 || q[0] != "acme/api#5" || !front["acme/api#5"] || md["acme/api#5"] != "autopilot" || seen.Login != "me" || len(seen.Reviews) != 1 {
+		t.Fatalf("queue %v front %v modes %v seen %v", q, front, md, seen)
 	}
 }
