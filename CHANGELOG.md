@@ -4,6 +4,8 @@ Notable changes to cutie. The format follows [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-22
+
 ### Added
 
 - cutie opens at once on the PRs, issues, tasks and PR details it saved last time, then refreshes only what changed.
@@ -96,7 +98,8 @@ Notable changes to cutie. The format follows [Keep a Changelog](https://keepacha
 
 - First release: the PR dashboard with herdr agents, Claude usage from omp, watchers, configurable prompts and agent kind, demo mode and CI.
 
-[Unreleased]: https://github.com/rohansharmasitoula/cutie/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/rohansharmasitoula/cutie/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/rohansharmasitoula/cutie/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/rohansharmasitoula/cutie/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/rohansharmasitoula/cutie/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/rohansharmasitoula/cutie/compare/v0.1.3...v0.2.0
