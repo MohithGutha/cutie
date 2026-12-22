@@ -8,6 +8,7 @@ import (
 	"github.com/rohansharmasitoula/cutie/internal/config"
 	"github.com/rohansharmasitoula/cutie/internal/github"
 	"github.com/rohansharmasitoula/cutie/internal/herdr"
+	"github.com/rohansharmasitoula/cutie/internal/state"
 )
 
 // demoModel is the dashboard filled with demo data, as after the first polls.
@@ -79,5 +80,39 @@ func TestByAuthorRowsNameTheirRepo(t *testing.T) {
 	}
 	if title, _ := cursorTo(t, m, isPR(5)).detail(80); title != "acme/api #5 · review readiness" {
 		t.Fatalf("title %q", title)
+	}
+}
+
+// The m hint offers the other mode, and is gone while reviews.autopilot is off, as m
+// does nothing then.
+func TestTheModeHintOffersTheOtherMode(t *testing.T) {
+	m, _ := fixture(t)
+	m = keys(t, m, "2")
+	m = cursorTo(t, m, isPR(5))
+	for _, c := range []struct {
+		autopilot bool
+		mode      string
+		want      string
+	}{
+		{false, "", ""},
+		{false, "autopilot", ""},
+		{true, "", " m  autopilot"},
+		{true, "autopilot", " m  copilot"},
+	} {
+		m.cfg.Autopilot = c.autopilot
+		m.modes = state.Modes{}
+		if c.mode != "" {
+			m.modes["acme/api#5"] = c.mode
+		}
+		hints := ansi.Strip(m.keyHints())
+		got := ""
+		for _, h := range strings.Split(hints, "   ") {
+			if strings.HasPrefix(h, " m ") {
+				got = h
+			}
+		}
+		if got != c.want {
+			t.Errorf("autopilot %v, mode %q: m hint %q, want %q in %q", c.autopilot, c.mode, got, c.want, hints)
+		}
 	}
 }

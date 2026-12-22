@@ -34,7 +34,7 @@ go test -race -coverpkg=./... -coverprofile=c.out ./...
 scripts/fork-coverage.sh c.out "$(git merge-base HEAD upstream/main)"
 ```
 
-The last line fails when a line the fork adds or changes since the last upstream merge is run by no test. Upstream's own code keeps the coverage it came with.
+The last line fails when a line the fork adds or changes since the last upstream merge is run by no test. Upstream's own code keeps the coverage it came with. Go versions draw some coverage blocks over different lines, so run it with the version in `go.mod`, as CI does: put `GOTOOLCHAIN=go1.26.0` (or whatever `go.mod` names) before the `go test`.
 
 ## Pull requests
 
