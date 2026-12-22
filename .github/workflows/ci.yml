@@ -23,7 +23,9 @@ jobs:
         run: go build ./...
       - name: test (race detector, every fork statement covered)
         run: |
-          go test -race -coverpkg=./... -coverprofile=coverage.out ./...
+          # -count=1: a cached result keeps the line numbers of packages it covers without
+          # importing them, so an edit to those packages turns into blocks nothing ran.
+          go test -race -count=1 -coverpkg=./... -coverprofile=coverage.out ./...
           go tool cover -func=coverage.out | tail -1
           # Every block on a line the fork adds or changes must run in a test; upstream's own
           # code keeps upstream's coverage. The base is the upstream commit last merged.

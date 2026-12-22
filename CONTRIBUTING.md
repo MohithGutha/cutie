@@ -30,11 +30,12 @@ CI runs these on every pull request, and they must pass before merge. Run them f
 gofmt -l .        # must print nothing
 go vet ./...
 go build ./...
-go test -race -coverpkg=./... -coverprofile=c.out ./...
+git fetch upstream
+go test -race -count=1 -coverpkg=./... -coverprofile=c.out ./...
 scripts/fork-coverage.sh c.out "$(git merge-base HEAD upstream/main)"
 ```
 
-The last line fails when a line the fork adds or changes since the last upstream merge is run by no test. Upstream's own code keeps the coverage it came with. Go versions draw some coverage blocks over different lines, so run it with the version in `go.mod`, as CI does: put `GOTOOLCHAIN=go1.26.0` (or whatever `go.mod` names) before the `go test`.
+The last line fails when code where the fork differs from the upstream commit it last merged was run by no test: a line the fork added or changed, or a block it deleted lines from. Upstream's own code keeps the coverage it came with. That commit is the newest upstream one in the fork's history, so merge upstream with a merge commit, not a squash or a rebase, or the check keeps comparing against an older upstream and fails on upstream's lines. Go versions draw some coverage blocks over different lines, so run it with the version in `go.mod`, as CI does: put `GOTOOLCHAIN=go1.26.0` (or whatever `go.mod` names) before the `go test`.
 
 ## Pull requests
 
