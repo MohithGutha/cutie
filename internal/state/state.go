@@ -71,8 +71,9 @@ func LoadQueue() (Queue, error) {
 
 func (q Queue) Save() error { return saveState("queue.json", q) }
 
-// QueueFront is the review PR keys put first in the review queue. They stay ahead
-// of reviews.priority PRs until their review starts or they leave the queue.
+// QueueFront is the review PR keys put first in the review queue, with < on the first
+// one. They stay ahead of reviews.priority PRs until their review starts, they leave the
+// queue, or > moves them.
 type QueueFront map[string]bool
 
 func LoadQueueFront() (QueueFront, error) {

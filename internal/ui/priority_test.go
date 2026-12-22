@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/charmbracelet/x/ansi"
 	"github.com/rohansharmasitoula/cutie/internal/github"
 	"github.com/rohansharmasitoula/cutie/internal/state"
 )
@@ -85,59 +86,90 @@ func TestWatchersQueuePriorityReRequestsFirst(t *testing.T) {
 	}
 }
 
-// putFirst puts the selected review first in the queue. The fork bound this to A, which
-// upstream now uses for its actions menu.
-func putFirst(m model) model { return m.queueFirst() }
+// putFirst puts the selected review first in the queue as you would: a if it is not
+// queued, < until it is at the top, then < once more.
+func putFirst(t *testing.T, m model) model {
+	t.Helper()
+	if m.queuePos(m.selectedPR().Key()) == 0 {
+		m = keys(t, m, "a")
+	}
+	for range m.queue {
+		if m.queuePos(m.selectedPR().Key()) <= 1 {
+			break
+		}
+		m = keys(t, m, "<")
+	}
+	return keys(t, m, "<")
+}
 
-// Putting a review first puts it ahead of reviews.priority PRs and of earlier ones put
-// first. Priority PRs queued later join behind it, and a takes it out again.
-func TestPutFirstPutsAReviewFirst(t *testing.T) {
+// The actions menu says what < does on the selected review: on the first queued one it
+// keeps it first; on a later one it moves it earlier; on one not queued it is not listed.
+func TestTheActionsMenuSaysWhatLessThanDoes(t *testing.T) {
+	m, _ := fixture(t)
+	m.review = append(m.review, byAuthor(6, "carol", github.StatusToReview), byAuthor(7, "dan", github.StatusToReview))
+	m.queue = state.Queue{"acme/api#6", "acme/api#5"}
+	m = keys(t, m, "2", "A")
+	for n, want := range map[int]string{6: "< keep review first, ahead of priority reviews", 5: "< move review earlier", 7: ""} {
+		m = cursorTo(t, m, isPR(n))
+		_, lines := m.panelDetail(80)
+		got := ""
+		for _, l := range lines {
+			if l = strings.TrimSpace(ansi.Strip(l)); strings.HasPrefix(l, "<") {
+				got = strings.Join(strings.Fields(l), " ")
+			}
+		}
+		if got != want {
+			t.Errorf("#%d: < line %q, want %q", n, got, want)
+		}
+	}
+}
+
+// < on the first queued review puts it first: it stays ahead of reviews.priority PRs
+// queued later and of reviews put first before it. Getting to the top is not enough.
+// > takes the mark off the review it moves, and so does taking it out of the queue.
+func TestLessThanOnTheFirstReviewPutsItFirst(t *testing.T) {
 	m, _ := fixture(t)
 	m.cfg.Priority = []string{"alice"}
 	m.review = append(m.review, byAuthor(6, "alice", github.StatusToReview), byAuthor(7, "carol", github.StatusToReview),
-		byAuthor(8, "alice", github.StatusToReview), reviewPR("api", 10, github.StatusReviewed))
+		byAuthor(8, "alice", github.StatusToReview))
 	m.queue = state.Queue{"acme/api#6", "acme/api#5"}
 	m = keys(t, m, "2")
 
-	m = putFirst(cursorTo(t, m, isPR(7)))
+	m = keys(t, cursorTo(t, m, isPR(7)), "a", "<", "<")
+	queueIs(t, m, "acme/api#7 acme/api#6 acme/api#5")
+	frontIs(t, m)
+	m = keys(t, m, "<")
 	queueIs(t, m, "acme/api#7 acme/api#6 acme/api#5")
 	frontIs(t, m, "acme/api#7")
-	if m.status != "put #7 first in the review queue (3 in queue)" {
+	if m.status != "put #7 first: it stays ahead of reviews.priority PRs queued later" {
 		t.Fatalf("status %q", m.status)
+	}
+	if s := screen(m); !strings.Contains(s, "1 ↑ api #7") {
+		t.Fatalf("the queue marks it ↑:\n%s", s)
 	}
 	m = keys(t, cursorTo(t, m, isPR(8)), "a")
 	queueIs(t, m, "acme/api#7 acme/api#6 acme/api#8 acme/api#5")
-	if m.status != "queued #8 for review (★ place 3 of 4)" {
-		t.Fatalf("status %q", m.status)
-	}
-	m = putFirst(cursorTo(t, m, isPR(5)))
+
+	m = putFirst(t, cursorTo(t, m, isPR(5)))
 	queueIs(t, m, "acme/api#5 acme/api#7 acme/api#6 acme/api#8")
 	frontIs(t, m, "acme/api#5", "acme/api#7")
-
+	m = keys(t, cursorTo(t, m, isPR(7)), ">")
+	queueIs(t, m, "acme/api#5 acme/api#6 acme/api#7 acme/api#8")
+	frontIs(t, m, "acme/api#5")
+	m = keys(t, cursorTo(t, m, isPR(8)), ">") // already last: nothing moves
+	queueIs(t, m, "acme/api#5 acme/api#6 acme/api#7 acme/api#8")
 	m = keys(t, cursorTo(t, m, isPR(5)), "a")
-	queueIs(t, m, "acme/api#7 acme/api#6 acme/api#8")
-	frontIs(t, m, "acme/api#7")
-	m = keys(t, cursorTo(t, m, isPR(5)), "a")
-	queueIs(t, m, "acme/api#7 acme/api#6 acme/api#8 acme/api#5")
-	m = putFirst(cursorTo(t, m, isPR(7)))
-	queueIs(t, m, "acme/api#7 acme/api#6 acme/api#8 acme/api#5")
-	frontIs(t, m, "acme/api#7")
+	queueIs(t, m, "acme/api#6 acme/api#7 acme/api#8")
+	frontIs(t, m)
 
 	m.status = ""
-	if m = putFirst(cursorTo(t, m, isPR(10))); m.status != "#10 is reviewed: nothing for an agent to do" || len(m.queue) != 4 {
-		t.Fatalf("not actionable: %v %q", m.queue, m.status)
-	}
-	m.status = ""
-	if m = putFirst(cursorTo(t, m, isHeader("@carol"))); m.status != "" || len(m.queue) != 4 {
-		t.Fatal("a header is not put first")
-	}
-	m = keys(t, m, "1")
-	if m = putFirst(cursorTo(t, m, isPR(1))); m.status != "the queue is for PRs you review; enter starts an agent here" || len(m.queue) != 4 {
-		t.Fatalf("your own PR: %q", m.status)
-	}
-	m.filter = "nothing matches this"
-	if m = putFirst(m); len(m.queue) != 4 {
-		t.Fatal("no row, nothing queued")
+	m = keys(t, cursorTo(t, m, isPR(5)), "<")            // not queued
+	m = keys(t, cursorTo(t, m, isHeader("@carol")), "<") // a group row
+	m = keys(t, cursorTo(t, keys(t, m, "1"), isPR(1)), "<")
+	queueIs(t, m, "acme/api#6 acme/api#7 acme/api#8")
+	frontIs(t, m)
+	if m.status != "" {
+		t.Fatalf("status %q", m.status)
 	}
 }
 

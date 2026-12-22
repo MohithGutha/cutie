@@ -152,7 +152,7 @@ type model struct {
 	sysErr       bool          // the last reading failed; its error was shown once
 	watches      state.Watches
 	queue        state.Queue       // review PRs waiting for the running review to finish
-	front        state.QueueFront  // queued PRs put first (queueFirst)
+	front        state.QueueFront  // queued PRs put first (moveQueued)
 	seen         state.SeenReviews // review requests already listed; reviews.auto_queue queues new ones
 	queueMissing string
 	manualQueue  map[string]bool
@@ -1400,22 +1400,32 @@ func (m model) toggleQueue() model {
 	return m
 }
 
-// queueFirst puts the selected review PR first in the review queue, queued or not. It
-// stays ahead of priority PRs queued later; a takes it out.
-func (m model) queueFirst() model {
-	p, ok := m.selectedReview()
-	if !ok || !m.actionable(p) {
+// moveQueued moves the selected queued review one place earlier or later. < on the
+// first one puts it first: marked ↑, it stays ahead of reviews.priority PRs queued
+// later, which otherwise join ahead of everyone else's. > takes that mark off the
+// review it moves, as it is no longer first.
+func (m model) moveQueued(earlier bool) model {
+	p := m.selectedPR()
+	if p == nil {
 		return m
 	}
-	q := state.Queue{p.Key()}
-	for _, k := range m.queue {
-		if k != p.Key() {
-			q = append(q, k)
-		}
+	i := m.queuePos(p.Key()) - 1
+	j := i + 1
+	if earlier {
+		j = i - 1
 	}
-	m.queue = q
-	m.front[p.Key()] = true
-	m.saveQueue(fmt.Sprintf("put #%d first in the review queue (%d in queue)", p.Number, len(m.queue)))
+	switch {
+	case i < 0:
+	case earlier && i == 0:
+		m.front[p.Key()] = true
+		m.saveQueue(fmt.Sprintf("put #%d first: it stays ahead of reviews.priority PRs queued later", p.Number))
+	case j < len(m.queue):
+		m.queue[i], m.queue[j] = m.queue[j], m.queue[i]
+		if !earlier {
+			delete(m.front, p.Key())
+		}
+		m.saveQueue("Review queue reordered")
+	}
 	return m
 }
 
@@ -2306,17 +2316,7 @@ func (m model) updateKey(msg tea.KeyMsg) (model, tea.Cmd) {
 	case "]":
 		m.detailOffset++
 	case "<", ">":
-		if p := m.selectedPR(); p != nil {
-			i := m.queuePos(p.Key()) - 1
-			j := i - 1
-			if msg.String() == ">" {
-				j = i + 1
-			}
-			if i >= 0 && j >= 0 && j < len(m.queue) {
-				m.queue[i], m.queue[j] = m.queue[j], m.queue[i]
-				m.saveQueue("Review queue reordered")
-			}
-		}
+		m = m.moveQueued(msg.String() == "<")
 	case " ":
 		if it := m.selectedItem(); it != nil {
 			k := m.collapseKey(it.repo)

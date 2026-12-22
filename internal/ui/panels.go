@@ -67,7 +67,11 @@ func (m model) panelDetail(w int) (string, []string) {
 							lines = append(lines, key("V", "approve PR on GitHub"))
 						}
 						lines = append(lines, key("a", "queue or unqueue"), key("m", "change review mode"))
-						if m.queuePos(it.pr.Key()) > 0 {
+						switch m.queuePos(it.pr.Key()) {
+						case 0:
+						case 1:
+							lines = append(lines, key("<", "keep review first, ahead of priority reviews"), key(">", "move review later"))
+						default:
 							lines = append(lines, key("<", "move review earlier"), key(">", "move review later"))
 						}
 					}

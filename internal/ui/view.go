@@ -875,7 +875,7 @@ func helpLines() []string {
 		{"=", "reset panel sizes"},
 		{"D / [ / ]", "details on narrow terminals / scroll details"},
 		{"H / A", "history / actions"},
-		{"< / >", "move a queued review earlier or later"},
+		{"< / >", "move a queued review earlier or later; < on the first keeps it first"},
 		{"L", "choose a linked pull request on the selected issue"},
 		{"? / esc", "close help"},
 	}

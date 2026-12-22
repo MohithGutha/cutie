@@ -274,8 +274,8 @@ func TestEnterOnAQueuedPRTakesItOut(t *testing.T) {
 	m = feed(t, m, agentsMsg{agents: busy})
 	m = refresh(t, m, req(7, "bob", github.StatusToReview), req(8, "carol", github.StatusToReview), req(9, "alice", github.StatusToReview))
 	m = keys(t, cursorTo(t, keys(t, m, "2"), isPR(7)), "a")
-	m = putFirst(cursorTo(t, keys(t, m, "2"), isPR(9))) // put first too, so it has a front mark
-	m = putFirst(cursorTo(t, keys(t, m, "2"), isPR(8)))
+	m = putFirst(t, cursorTo(t, keys(t, m, "2"), isPR(9))) // put first too, so it has a front mark
+	m = putFirst(t, cursorTo(t, keys(t, m, "2"), isPR(8)))
 	queueIs(t, m, "acme/api#8 acme/api#9 acme/api#7")
 	frontIs(t, m, "acme/api#8", "acme/api#9")
 	m = keys(t, cursorTo(t, keys(t, m, "2"), isPR(9)), "enter")
